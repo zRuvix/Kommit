@@ -1,0 +1,11 @@
+# Set model to the ID from your OpenAI-compatible provider.
+# model = "your-model-id"
+
+# GitBot appends /chat/completions to this URL.
+# base_url = "https://api.openai.com/v1"
+
+# Choose off, status, staged, working, or repo.
+context = "status"
+
+# Keep this key in your personal config. GITBOT_API_KEY overrides it.
+# api_key = "your-provider-api-key"
