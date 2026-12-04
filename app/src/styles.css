@@ -12,8 +12,8 @@
   --work: #9bb4ff;
   --bot: #7fd8be;
   --side: 252px;
-  --display: "Bricolage Grotesque", system-ui, sans-serif;
-  --text: "Instrument Sans", system-ui, sans-serif;
+  --display: "Figtree", system-ui, sans-serif;
+  --text: "Figtree", system-ui, sans-serif;
   --code: "JetBrains Mono", ui-monospace, monospace;
   --spring: cubic-bezier(0.34, 1.56, 0.64, 1);
   color-scheme: dark;
@@ -33,7 +33,7 @@ body,
 body {
   background: var(--bg);
   color: var(--ink);
-  font: 15px/1.55 var(--text);
+  font: 16px/1.55 var(--text);
   -webkit-font-smoothing: antialiased;
   overflow: hidden;
 }
@@ -107,9 +107,9 @@ code {
 
 .wordmark {
   font-family: var(--display);
-  font-weight: 700;
-  font-size: 21px;
-  letter-spacing: -0.02em;
+  font-weight: 800;
+  font-size: 22px;
+  letter-spacing: -0.03em;
   white-space: nowrap;
 }
 
@@ -206,7 +206,7 @@ code {
 }
 
 .bot-row-name {
-  font-weight: 500;
+  font-weight: 600;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -340,8 +340,8 @@ code {
   padding: 12px 16px 4px;
   border-radius: 14px;
   background: var(--raise);
-  font-size: 13px;
-  font-weight: 500;
+  font-size: 14px;
+  font-weight: 600;
   max-width: 260px;
   white-space: nowrap;
   overflow: hidden;
@@ -421,9 +421,9 @@ code {
   border-radius: 12px;
   background: transparent;
   font-family: var(--display);
-  font-weight: 700;
+  font-weight: 800;
   font-size: 26px;
-  letter-spacing: -0.02em;
+  letter-spacing: -0.025em;
 }
 
 .sheet-name:hover,
@@ -633,7 +633,7 @@ code {
 .stage-scroll {
   flex: 1;
   overflow-y: auto;
-  padding: 10px max(28px, calc((100% - 760px) / 2)) 40px;
+  padding: 14px max(32px, calc((100% - 900px) / 2)) 48px;
   animation: settle 420ms ease-out;
 }
 
@@ -660,10 +660,10 @@ code {
 .rail::before {
   content: "";
   position: absolute;
-  left: 9px;
-  top: 10px;
-  bottom: 10px;
-  width: 3px;
+  left: 11px;
+  top: 12px;
+  bottom: 12px;
+  width: 4px;
   border-radius: 2px;
   background: var(--bot);
   opacity: 0.5;
@@ -671,15 +671,15 @@ code {
 
 .stop {
   position: relative;
-  padding: 0 0 28px 38px;
+  padding: 0 0 36px 48px;
 }
 
 .node {
   position: absolute;
   left: 2px;
-  top: 4px;
-  width: 17px;
-  height: 17px;
+  top: 3px;
+  width: 22px;
+  height: 22px;
   border-radius: 50%;
   background: var(--bg);
   box-shadow: inset 0 0 0 3px var(--bot);
@@ -699,10 +699,10 @@ code {
 }
 
 .stop-skipped .node {
-  left: 6px;
-  top: 7px;
-  width: 9px;
-  height: 9px;
+  left: 7px;
+  top: 8px;
+  width: 12px;
+  height: 12px;
   box-shadow: inset 0 0 0 2px var(--bot);
 }
 
@@ -715,39 +715,45 @@ code {
 .run-head {
   display: flex;
   align-items: baseline;
-  margin: 0 0 6px;
+  margin: 0 0 10px;
 }
 
 .run-trigger {
-  font-weight: 500;
+  font-weight: 700;
+  font-size: 19px;
+  letter-spacing: -0.01em;
 }
 
 .when {
-  font-size: 13px;
+  font-size: 14px;
   color: var(--ink-3);
   margin-left: 12px;
 }
 
 .asked {
-  margin: 0 0 8px;
+  margin: 0 0 10px;
+  font-size: 16.5px;
   color: var(--ink-2);
-  max-width: 70ch;
+  max-width: 72ch;
 }
 
 .agent {
-  margin: 0 0 10px;
-  max-width: 70ch;
+  margin: 0 0 14px;
+  max-width: 72ch;
 }
 
 .agent figcaption {
-  font-size: 13px;
+  font-size: 14px;
+  font-weight: 500;
   color: var(--ink-3);
 }
 
 .agent blockquote {
-  margin: 4px 0;
-  padding: 10px 14px;
-  border-radius: 16px;
+  margin: 6px 0;
+  padding: 14px 18px;
+  border-radius: 20px;
+  font-size: 16.5px;
+  line-height: 1.6;
   background: var(--panel);
   color: var(--ink-2);
   white-space: pre-wrap;
@@ -772,10 +778,10 @@ code {
 
 .commits {
   list-style: none;
-  margin: 4px 0 8px;
+  margin: 6px 0 12px;
   padding: 0;
   display: grid;
-  gap: 6px;
+  gap: 10px;
 }
 
 .commits li {
@@ -786,13 +792,13 @@ code {
 
 .commits .dot {
   flex: none;
-  width: 9px;
-  height: 9px;
+  width: 12px;
+  height: 12px;
   border-radius: 50%;
   background: var(--bot);
-  margin-left: -32px;
-  margin-right: 13px;
-  translate: 0 -1px;
+  margin-left: -41px;
+  margin-right: 19px;
+  translate: 0 0;
 }
 
 .sha {
@@ -801,7 +807,8 @@ code {
 }
 
 .subject {
-  font-weight: 500;
+  font-weight: 600;
+  font-size: 17px;
 }
 
 .pushed,
@@ -811,9 +818,9 @@ code {
 .quiet-result,
 .leftovers,
 .skipped {
-  margin: 0 0 6px;
-  font-size: 14px;
-  max-width: 70ch;
+  margin: 0 0 8px;
+  font-size: 15.5px;
+  max-width: 72ch;
 }
 
 .pushed {
@@ -836,7 +843,7 @@ code {
 }
 
 .steps {
-  font-size: 13px;
+  font-size: 14.5px;
   color: var(--ink-3);
 }
 
@@ -894,7 +901,7 @@ code {
 
 .empty h1 {
   font-family: var(--display);
-  font-weight: 700;
+  font-weight: 800;
   font-size: 30px;
   line-height: 1.15;
   letter-spacing: -0.02em;
