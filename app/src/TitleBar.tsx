@@ -40,7 +40,7 @@ export function TitleBar({ bot, now, spinning, sheetOpen, onToggleSheet }: Props
               expression={(spinning ? "excited" : mood.expression) as never}
               animation={spinning ? "spin.1.1" : mood.animation}
               seed={seedOf(bot.id)}
-              size={44}
+              size={112}
               paused={mood.kind === "paused" && !spinning}
               aria-hidden
             />

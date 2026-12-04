@@ -85,7 +85,7 @@ function BotRow({ bot, now, selected, collapsed, wave, delay, onSelect }: {
             expression={(hopping ? "excited" : mood.expression) as never}
             animation={hopping ? "jump.1.1" : mood.animation}
             seed={seedOf(bot.id)}
-            size={38}
+            size={54}
             paused={mood.kind === "paused" && !hopping}
             aria-hidden
           />
