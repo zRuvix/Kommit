@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { BlobAvatar } from "blob-avatar";
-import { Moon, Pause, Play, Share, Trash } from "reicon-react";
+import { Moon, Pause, Play, Share, Trash, X } from "reicon-react";
 import type { Bot, BotPatch } from "./api";
 import { moodOf } from "./mood";
 
@@ -16,29 +16,25 @@ type Props = {
   onClose: () => void;
 };
 
-/** Everything about one bot, in a sheet that drops from its title pill. */
+/** Everything about one bot, in the right sidebar that opens from its blob. */
 export function BotSheet({ bot, onChange, onRun, onShare, onRemove, onClose }: Props) {
-  const ref = useRef<HTMLDivElement>(null);
   const [confirmRemove, setConfirmRemove] = useState(false);
   const working = moodOf(bot, Date.now()).kind === "working";
 
   useEffect(() => {
-    const away = (event: MouseEvent) => {
-      const target = event.target as HTMLElement;
-      if (ref.current && !ref.current.contains(target) && !target.closest(".title-bot")) onClose();
-    };
     const escape = (event: KeyboardEvent) => event.key === "Escape" && onClose();
-    document.addEventListener("mousedown", away);
     document.addEventListener("keydown", escape);
-    return () => {
-      document.removeEventListener("mousedown", away);
-      document.removeEventListener("keydown", escape);
-    };
+    return () => document.removeEventListener("keydown", escape);
   }, [onClose]);
 
   return (
-    <div className="sheet" ref={ref} role="dialog" aria-label={`${bot.name} settings`}>
-      <Name value={bot.name} onSave={(name) => onChange({ name })} />
+    <div className="inspector-body" aria-label={`${bot.name} settings`}>
+      <div className="inspector-head">
+        <Name value={bot.name} onSave={(name) => onChange({ name })} />
+        <button className="ghost-icon" onClick={onClose} aria-label="Close the bot panel" title="Close">
+          <X weight="Filled" size={18} />
+        </button>
+      </div>
       <p className="sheet-repo">
         <code>{bot.repo}</code>
       </p>

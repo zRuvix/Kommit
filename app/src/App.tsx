@@ -6,7 +6,7 @@ import { api, onAppError, onBotEvents, onBotRunning, onBotsChanged, type Bot, ty
 import { Sidebar } from "./Sidebar";
 import { TitleBar } from "./TitleBar";
 import { BotSheet } from "./BotSheet";
-import { Chat } from "./Chat";
+import { Timeline } from "./Timeline";
 import { Toasts, type Toast } from "./Toasts";
 import { summaryOf } from "./mood";
 
@@ -133,7 +133,7 @@ export function App() {
   const current = useMemo(() => bots?.find((bot) => bot.id === selected) ?? null, [bots, selected]);
 
   return (
-    <div className={`frame${collapsed ? " collapsed" : ""}`}>
+    <div className={`frame${collapsed ? " collapsed" : ""}${current && sheet ? " inspecting" : ""}`}>
       <Sidebar
         bots={bots ?? []}
         selected={selected}
@@ -143,7 +143,6 @@ export function App() {
         refreshing={refreshing}
         onSelect={(id) => {
           setSelected(id);
-          setSheet(false);
         }}
         onAdd={addBot}
         onRefresh={refresh}
@@ -151,8 +150,18 @@ export function App() {
       />
       <section className="stage">
         <TitleBar bot={current} now={now} spinning={refreshing} sheetOpen={sheet} onToggleSheet={() => setSheet((value) => !value)} />
+        {overview && <SetupNotes overview={overview} />}
+        {bots && bots.length === 0 && <Empty onAdd={addBot} />}
+        {current && (
+          <div className="stage-scroll" key={`${current.id}-${wave}`} style={{ ["--bot" as string]: current.look.color }}>
+            <Timeline bot={current} now={now} />
+          </div>
+        )}
+      </section>
+      <aside className="inspector" aria-hidden={!(current && sheet)}>
         {current && sheet && (
           <BotSheet
+            key={current.id}
             bot={current}
             onChange={(patch) => update(current.id, patch)}
             onRun={() => runNow(current)}
@@ -161,10 +170,7 @@ export function App() {
             onClose={() => setSheet(false)}
           />
         )}
-        {overview && <SetupNotes overview={overview} />}
-        {bots && bots.length === 0 && <Empty onAdd={addBot} />}
-        {current && <Chat key={`${current.id}-${wave}`} bot={current} now={now} />}
-      </section>
+      </aside>
       <Toasts toasts={toasts} />
     </div>
   );
