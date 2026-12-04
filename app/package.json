@@ -11,7 +11,7 @@
   "dependencies": {
     "@fontsource-variable/figtree": "^5.3.0",
     "@fontsource-variable/fraunces": "^5.3.0",
-    "@fontsource/commit-mono": "^5.3.0",
+    "@fontsource/ubuntu-mono": "^5.3.0",
     "@tauri-apps/api": "^2.13.0",
     "@tauri-apps/plugin-dialog": "^2.9.0",
     "blob-avatar": "^2.2.0",

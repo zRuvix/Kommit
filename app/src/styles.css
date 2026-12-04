@@ -12,10 +12,10 @@
   --work: #9bb4ff;
   --bot: #7fd8be;
   --side: 252px;
-  /* Fraunces (soft) for names and headings, Figtree for reading and UI, Commit Mono for code. */
+  /* Fraunces (soft) for names and headings, Figtree for reading and UI, Ubuntu Mono for code. */
   --display: "Fraunces Variable", Georgia, serif;
   --text: "Figtree Variable", system-ui, sans-serif;
-  --code: "Commit Mono", ui-monospace, monospace;
+  --code: "Ubuntu Mono", ui-monospace, monospace;
   --soft: "SOFT" 100, "WONK" 0;
   --spring: cubic-bezier(0.34, 1.56, 0.64, 1);
   color-scheme: dark;
@@ -60,8 +60,7 @@ button {
 
 code {
   font-family: var(--code);
-  font-size: 0.8em;
-  letter-spacing: -0.01em;
+  font-size: 0.95em;
 }
 
 ::-webkit-scrollbar {
