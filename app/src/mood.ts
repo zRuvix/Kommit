@@ -116,3 +116,15 @@ export function triggerText(trigger: Trigger): string {
       return "You ran it";
   }
 }
+
+/** The newest run with commits, as plain text to paste into a chat or a PR. */
+export function summaryOf(bot: Bot): string | null {
+  const run = runsOf(bot.events).find((candidate) => candidate.events.some((event) => event.type === "commit"));
+  if (!run) return null;
+  const lines = [`${bot.name}: ${triggerText(run.trigger).toLowerCase()}, ${new Date(run.ms).toLocaleString()}`];
+  for (const event of run.events) {
+    if (event.type === "commit") lines.push(`- ${event.sha.slice(0, 7)} ${event.subject}`);
+    if (event.type === "push") lines.push(event.ok ? `Pushed. ${event.detail}` : `Push failed: ${event.detail}`);
+  }
+  return lines.join("\n");
+}

@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { BlobAvatar } from "blob-avatar";
+import { Folder } from "reicon-react";
 import { api, onAppError, onBotEvents, onBotRunning, onBotsChanged, type Bot, type BotPatch, type Overview } from "./api";
 import { Sidebar } from "./Sidebar";
-import { BotPage } from "./BotPage";
-import { Toasts, type Toast } from "./Toasts";
 import { TitleBar } from "./TitleBar";
+import { BotSheet } from "./BotSheet";
+import { Chat } from "./Chat";
+import { Toasts, type Toast } from "./Toasts";
+import { summaryOf } from "./mood";
 
 const CODEX_REVIEW = "Codex needs your OK first: open Codex, type /hooks, and trust the Kommit Stop hook.";
 
@@ -15,11 +18,16 @@ export function App() {
   const [overview, setOverview] = useState<Overview | null>(null);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [now, setNow] = useState(() => Date.now());
+  const [collapsed, setCollapsed] = useState(() => localStorage.getItem("sidebar") === "collapsed");
+  const [sheet, setSheet] = useState(false);
+  /** Bumped on each refresh; the blobs hop in a wave when it changes. */
+  const [wave, setWave] = useState(0);
+  const [refreshing, setRefreshing] = useState(false);
 
   const toast = useCallback((text: string, tone: Toast["tone"] = "plain") => {
     const id = Math.random();
     setToasts((list) => [...list, { id, text, tone }]);
-    window.setTimeout(() => setToasts((list) => list.filter((item) => item.id !== id)), tone === "plain" ? 5000 : 9000);
+    window.setTimeout(() => setToasts((list) => list.filter((item) => item.id !== id)), tone === "plain" ? 4500 : 9000);
   }, []);
 
   const reload = useCallback(async () => {
@@ -51,6 +59,19 @@ export function App() {
     };
   }, [reload, toast]);
 
+  useEffect(() => localStorage.setItem("sidebar", collapsed ? "collapsed" : "open"), [collapsed]);
+
+  const refresh = async () => {
+    if (refreshing) return;
+    setRefreshing(true);
+    setWave((value) => value + 1);
+    const started = Date.now();
+    await Promise.all([reload(), api.overview().then(setOverview, () => undefined)]);
+    setNow(Date.now());
+    // Let the wave finish even when the reload is instant.
+    window.setTimeout(() => setRefreshing(false), Math.max(0, 1100 - (Date.now() - started)));
+  };
+
   const replace = (bot: Bot) => setBots((list) => list?.map((other) => (other.id === bot.id ? bot : other)) ?? list);
 
   const addBot = async () => {
@@ -81,6 +102,7 @@ export function App() {
   const remove = async (bot: Bot) => {
     try {
       await api.removeBot(bot.id);
+      setSheet(false);
       toast(`Removed ${bot.name}. Its hooks are gone; its log stays in Kommit's folder.`);
       await reload();
     } catch (error) {
@@ -97,28 +119,52 @@ export function App() {
     }
   };
 
+  const share = async (bot: Bot) => {
+    const summary = summaryOf(bot);
+    if (!summary) return toast(`${bot.name} hasn't committed anything yet.`);
+    try {
+      await navigator.clipboard.writeText(summary);
+      toast("Copied the latest run. Paste it anywhere.");
+    } catch {
+      toast("Couldn't reach the clipboard. Try again.", "bad");
+    }
+  };
+
   const current = useMemo(() => bots?.find((bot) => bot.id === selected) ?? null, [bots, selected]);
 
   return (
-    <div className="frame">
-      <TitleBar bot={current} now={now} onShared={toast} />
-      <div className="shell">
-      <Sidebar bots={bots ?? []} selected={selected} now={now} onSelect={setSelected} onAdd={addBot} />
-      <main className="main">
-        {overview && <SetupNotes overview={overview} />}
-        {bots && bots.length === 0 && <Empty onAdd={addBot} />}
-        {current && (
-          <BotPage
-            key={current.id}
+    <div className={`frame${collapsed ? " collapsed" : ""}`}>
+      <Sidebar
+        bots={bots ?? []}
+        selected={selected}
+        now={now}
+        collapsed={collapsed}
+        wave={wave}
+        refreshing={refreshing}
+        onSelect={(id) => {
+          setSelected(id);
+          setSheet(false);
+        }}
+        onAdd={addBot}
+        onRefresh={refresh}
+        onToggle={() => setCollapsed((value) => !value)}
+      />
+      <section className="stage">
+        <TitleBar bot={current} now={now} spinning={refreshing} sheetOpen={sheet} onToggleSheet={() => setSheet((value) => !value)} />
+        {current && sheet && (
+          <BotSheet
             bot={current}
-            now={now}
             onChange={(patch) => update(current.id, patch)}
             onRun={() => runNow(current)}
+            onShare={() => share(current)}
             onRemove={() => remove(current)}
+            onClose={() => setSheet(false)}
           />
         )}
-      </main>
-      </div>
+        {overview && <SetupNotes overview={overview} />}
+        {bots && bots.length === 0 && <Empty onAdd={addBot} />}
+        {current && <Chat key={`${current.id}-${wave}`} bot={current} now={now} />}
+      </section>
       <Toasts toasts={toasts} />
     </div>
   );
@@ -145,16 +191,14 @@ function SetupNotes({ overview }: { overview: Overview }) {
 
 function Empty({ onAdd }: { onAdd: () => void }) {
   return (
-    <section className="empty">
+    <div className="empty">
       <BlobAvatar shape="ghost" color="#7FD8BE" expression="curious" animation="idle.2.4,wink.1.6,question.2" size={150} gaze reaction />
       <h1>Give a repository its own bot</h1>
-      <p>
-        It commits your changes after Claude Code or Codex finishes a response, with messages that say what changed and
-        why.
-      </p>
-      <button className="button primary" onClick={onAdd}>
+      <p>It commits your changes after Claude Code or Codex finishes a response, with messages that say what changed and why.</p>
+      <button className="pill-button strong" onClick={onAdd}>
+        <Folder weight="Filled" size={18} />
         Choose a repository
       </button>
-    </section>
+    </div>
   );
 }
