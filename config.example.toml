@@ -1,17 +1,10 @@
-# Set model to the ID from your OpenAI-compatible provider.
+# Kommit's model provider. Bots use it to read your changes and write commit messages.
+
+# Set model to the ID from your OpenAI-compatible provider. It must support tool calling.
 # model = "your-model-id"
 
 # Kommit appends /chat/completions to this URL.
 # base_url = "https://api.openai.com/v1"
-
-# Choose off, status, staged, working, or repo.
-context = "status"
-
-# How much Kommit may change the repository on its own.
-#   auto       stage, commit, branch, and stash directly; ask before push or pull
-#   ask        ask before every change
-#   read-only  inspect only and suggest commands
-approval = "auto"
 
 # Keep this key in your personal config. KOMMIT_API_KEY overrides it.
 # api_key = "your-provider-api-key"

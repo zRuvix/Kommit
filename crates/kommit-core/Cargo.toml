@@ -1,0 +1,13 @@
+[package]
+name = "kommit-core"
+description = "Kommit's bot engine: watches repositories and commits after coding sessions"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml = { version = "1", default-features = false, features = ["parse", "serde"] }
+ureq = { version = "3", default-features = false, features = ["json", "rustls"] }
