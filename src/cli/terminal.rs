@@ -5,27 +5,33 @@ use std::time::{Duration, Instant};
 use anyhow::Result;
 use rustyline::{Config, DefaultEditor, error::ReadlineError};
 
+use super::markdown;
 use super::screen::{Screen, ScreenInfo};
 
 pub const BANNER: &str = r"
-██████╗ ██╗████████╗    ██████╗  ██████╗ ████████╗
-██╔════╝ ██║╚══██╔══╝    ██╔══██╗██╔═══██╗╚══██╔══╝
-██║  ███╗██║   ██║       ██████╔╝██║   ██║   ██║
-██║   ██║██║   ██║       ██╔══██╗██║   ██║   ██║
-╚██████╔╝██║   ██║       ██████╔╝╚██████╔╝   ██║
- ╚═════╝ ╚═╝   ╚═╝       ╚═════╝  ╚═════╝    ╚═╝";
+██╗  ██╗ ██████╗ ███╗   ███╗███╗   ███╗██╗████████╗
+██║ ██╔╝██╔═══██╗████╗ ████║████╗ ████║██║╚══██╔══╝
+█████╔╝ ██║   ██║██╔████╔██║██╔████╔██║██║   ██║
+██╔═██╗ ██║   ██║██║╚██╔╝██║██║╚██╔╝██║██║   ██║
+██║  ██╗╚██████╔╝██║ ╚═╝ ██║██║ ╚═╝ ██║██║   ██║
+╚═╝  ╚═╝ ╚═════╝ ╚═╝     ╚═╝╚═╝     ╚═╝╚═╝   ╚═╝";
 
 pub const HELP: &str = r"  /status                  Show the branch and changed files
   /diff [staged|working]   View a local diff (default: staged)
   /log                     Show recent commits
   /tools                   List Git tools available to chat
   /context [mode]          Set chat context (off, status, staged, working, repo)
+  /approval [mode]         Set what Kommit may change (read-only, ask, auto)
+  /plan [goal]             Inspect the repo and draft a Git plan without changing it
   /commit                  Draft and confirm a commit from staged changes
   /pr [base]               Draft a pull request description
   /config                  Show model and context settings
-  /about                   Show the GIT BOT banner and version
+  /about                   Show the KOMMIT banner and version
   /clear                   Clear the screen and conversation
-  /exit                    Close GitBot (or press Ctrl+C twice)";
+  /exit                    Close Kommit (or press Ctrl+C twice)
+
+  Scroll: mouse wheel, PgUp/PgDn, Shift+Up/Down by line, Ctrl+Home/End top/bottom.
+  Select text: hold Shift while dragging.";
 
 pub(super) const INPUT_LIMIT: usize = 8 * 1024;
 pub(super) const EXIT_HINT: &str = "Press Ctrl+C again to exit";
@@ -44,14 +50,16 @@ pub(super) enum Tone {
 pub(super) enum Prompt {
     Chat,
     ConfirmCommit,
+    ConfirmAction,
     EditSubject,
 }
 
 impl Prompt {
     fn plain_label(self) -> &'static str {
         match self {
-            Self::Chat => "gitbot> ",
+            Self::Chat => "kommit> ",
             Self::ConfirmCommit => "Commit? [y]es / [e]dit / [Enter] cancel > ",
+            Self::ConfirmAction => "Allow? [y]es / [Enter] no > ",
             Self::EditSubject => "Commit message> ",
         }
     }
@@ -105,6 +113,7 @@ pub(super) enum Console {
     Plain {
         editor: Option<Box<DefaultEditor>>,
         exit: ExitShortcut,
+        reply: String,
     },
     Screen(Box<Screen>),
 }
@@ -114,6 +123,7 @@ impl Console {
         Self::Plain {
             editor: None,
             exit: ExitShortcut::default(),
+            reply: String::new(),
         }
     }
 
@@ -125,7 +135,7 @@ impl Console {
         {
             match Screen::new() {
                 Ok(screen) => return Self::Screen(Box::new(screen)),
-                Err(error) => anstream::eprintln!("GitBot is using line mode. {error:#}"),
+                Err(error) => anstream::eprintln!("Kommit is using line mode. {error:#}"),
             }
         }
         Self::plain()
@@ -138,13 +148,13 @@ impl Console {
                 heading(BANNER);
                 println!();
                 if info.branch.is_empty() {
-                    muted("Open GitBot in a Git repository to use repository commands.");
+                    muted("Open Kommit in a Git repository to use repository commands.");
                 } else {
                     muted(&format!("{}  [{}]", info.location, info.branch));
                 }
                 muted(&format!(
-                    "Model  {}     Context  {}     /help for commands",
-                    info.model, info.context
+                    "Model  {}     Context  {}     Approval  {}     /help for commands",
+                    info.model, info.context, info.approval
                 ));
                 println!();
                 Ok(())
@@ -158,14 +168,28 @@ impl Console {
         }
     }
 
+    pub fn approval(&mut self, approval: &'static str, tools: usize) {
+        if let Self::Screen(screen) = self {
+            screen.set_approval(approval, tools);
+        }
+    }
+
+    pub fn branch(&mut self, branch: String) {
+        if let Self::Screen(screen) = self {
+            screen.set_branch(branch);
+        }
+    }
+
     pub fn line(&mut self, tone: Tone, value: &str) -> Result<()> {
         match self {
             Self::Screen(screen) => screen.line(tone, value),
-            Self::Plain { .. } => {
+            Self::Plain { reply, .. } => {
+                write_reply(reply)?;
+                reply.clear();
                 match tone {
                     Tone::Heading => heading(&text(value)),
                     Tone::Muted => muted(value),
-                    Tone::Error => anstream::eprintln!("\x1b[1;31mGitBot\x1b[0m  {}", text(value)),
+                    Tone::Error => anstream::eprintln!("\x1b[1;31mKommit\x1b[0m  {}", text(value)),
                     _ => println!("{}", text(value)),
                 }
                 Ok(())
@@ -173,17 +197,29 @@ impl Console {
         }
     }
 
-    pub fn chunk(&mut self, value: &str) -> Result<()> {
+    pub fn reply_chunk(&mut self, value: &str) -> Result<()> {
+        let value = text(value);
         match self {
-            Self::Screen(screen) => screen.chunk(value),
-            Self::Plain { .. } => chunk(value),
+            Self::Screen(screen) => screen.reply_chunk(&value),
+            Self::Plain { reply, .. } => {
+                let check_boundary = reply.ends_with("\n\n") || value.contains('\n');
+                reply.push_str(&value);
+                if check_boundary {
+                    let end = markdown::completed_prefix(reply);
+                    if end > 0 && write_reply(&reply[..end])? {
+                        println!();
+                    }
+                    reply.drain(..end);
+                }
+                Ok(())
+            }
         }
     }
 
     pub fn read(&mut self, prompt: Prompt, initial: Option<&str>) -> Result<Input> {
         match self {
             Self::Screen(screen) => screen.read(prompt, initial),
-            Self::Plain { editor, exit } => {
+            Self::Plain { editor, exit, .. } => {
                 if exit.is_closing() {
                     return Ok(Input::Eof);
                 }
@@ -237,8 +273,13 @@ impl Console {
     pub fn clear(&mut self) -> Result<()> {
         match self {
             Self::Screen(screen) => screen.clear(),
-            Self::Plain { editor, exit } => {
+            Self::Plain {
+                editor,
+                exit,
+                reply,
+            } => {
                 exit.disarm();
+                reply.clear();
                 if let Some(editor) = editor {
                     editor.clear_history()?;
                     if io::stdout().is_terminal() {
@@ -279,12 +320,21 @@ pub fn muted(value: &str) {
 }
 
 pub fn error(error: &anyhow::Error) {
-    anstream::eprintln!("\x1b[1;31mGitBot\x1b[0m  {}", text(&format!("{error:#}")));
+    anstream::eprintln!("\x1b[1;31mKommit\x1b[0m  {}", text(&format!("{error:#}")));
 }
 
-pub fn chunk(value: &str) -> Result<()> {
+fn write_reply(value: &str) -> Result<bool> {
+    if value.is_empty() {
+        return Ok(false);
+    }
+    let lines = markdown::render(value, false);
     let mut stdout = io::stdout().lock();
-    stdout.write_all(text(value).as_bytes())?;
+    for line in &lines {
+        for span in &line.spans {
+            stdout.write_all(span.text.as_bytes())?;
+        }
+        stdout.write_all(b"\n")?;
+    }
     stdout.flush()?;
-    Ok(())
+    Ok(!lines.is_empty())
 }

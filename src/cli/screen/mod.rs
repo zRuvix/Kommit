@@ -9,8 +9,8 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 use crossterm::cursor::Show;
 use crossterm::event::{
-    self, DisableBracketedPaste, EnableBracketedPaste, Event, KeyCode, KeyEvent, KeyEventKind,
-    KeyModifiers,
+    self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
+    Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEventKind,
 };
 use crossterm::execute;
 use crossterm::terminal::{
@@ -18,12 +18,15 @@ use crossterm::terminal::{
 };
 use ratatui::{Terminal, backend::CrosstermBackend};
 
+use super::markdown;
 use super::terminal::{ExitShortcut, INPUT_LIMIT, Input, Prompt, Tone, text};
 use input::Editor;
 
 const TRANSCRIPT_LIMIT: usize = 192 * 1024;
 const TRANSCRIPT_ROWS: usize = 1200;
 const FRAME_INTERVAL: Duration = Duration::from_millis(24);
+/// Rows moved per mouse wheel notch.
+const WHEEL_ROWS: usize = 3;
 
 #[derive(Default)]
 pub(super) struct ScreenInfo {
@@ -31,6 +34,7 @@ pub(super) struct ScreenInfo {
     pub branch: String,
     pub model: String,
     pub context: &'static str,
+    pub approval: &'static str,
     pub tools: usize,
 }
 
@@ -46,6 +50,7 @@ struct View {
     editor: Editor,
     prompt: Option<Prompt>,
     transcript: Transcript,
+    reply: String,
     scroll: usize,
     max_scroll: usize,
     page_size: usize,
@@ -57,12 +62,20 @@ struct View {
 struct Transcript {
     rows: VecDeque<Row>,
     bytes: usize,
-    open: bool,
 }
 
-struct Row {
-    tone: Tone,
-    content: String,
+enum Row {
+    Text(Tone, String),
+    Reply(markdown::Line),
+}
+
+impl Row {
+    fn bytes(&self) -> usize {
+        match self {
+            Self::Text(_, value) => value.len(),
+            Self::Reply(line) => line.bytes(),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -78,6 +91,11 @@ impl ScreenMode {
             return Err(error);
         }
         let _ = execute!(io::stdout(), EnableBracketedPaste);
+        // The alternate screen has no scrollback, so the wheel has to scroll the transcript.
+        // Hold Shift while dragging to select text with the terminal's own selection.
+        if env::var_os("KOMMIT_NO_MOUSE").is_none() {
+            let _ = execute!(io::stdout(), EnableMouseCapture);
+        }
         self.active = true;
         Ok(())
     }
@@ -86,7 +104,7 @@ impl ScreenMode {
         if !self.active {
             return Ok(());
         }
-        let _ = execute!(io::stdout(), DisableBracketedPaste);
+        let _ = execute!(io::stdout(), DisableBracketedPaste, DisableMouseCapture);
         let display = execute!(io::stdout(), LeaveAlternateScreen, Show);
         let input = disable_raw_mode();
         self.active = display.is_err() || input.is_err();
@@ -114,6 +132,7 @@ impl Screen {
                 editor: Editor::default(),
                 prompt: Some(Prompt::Chat),
                 transcript: Transcript::default(),
+                reply: String::new(),
                 scroll: 0,
                 max_scroll: 0,
                 page_size: 1,
@@ -137,13 +156,37 @@ impl Screen {
         self.view.info.tools = tools;
     }
 
+    pub fn set_approval(&mut self, approval: &'static str, tools: usize) {
+        self.view.info.approval = approval;
+        self.view.info.tools = tools;
+    }
+
+    pub fn set_branch(&mut self, mut branch: String) {
+        branch.retain(|character| !character.is_control());
+        self.view.info.branch = branch;
+    }
+
     pub fn line(&mut self, tone: Tone, value: &str) -> Result<()> {
-        self.view.transcript.write(tone, value, true);
+        let transcript = &mut self.view.transcript;
+        if !self.view.reply.is_empty() {
+            transcript.extend(
+                markdown::render(&self.view.reply, false)
+                    .into_iter()
+                    .map(Row::Reply),
+            );
+            self.view.reply.clear();
+        }
+        let value = text(value).replace('\t', "    ");
+        if value.is_empty() {
+            transcript.extend([Row::Text(tone, String::new())]);
+        } else {
+            transcript.extend(value.lines().map(|line| Row::Text(tone, line.into())));
+        }
         self.draw()
     }
 
-    pub fn chunk(&mut self, value: &str) -> Result<()> {
-        self.view.transcript.write(Tone::Plain, value, false);
+    pub fn reply_chunk(&mut self, value: &str) -> Result<()> {
+        self.view.reply.push_str(value);
         if self.last_draw.elapsed() >= FRAME_INTERVAL {
             self.draw()?;
         }
@@ -160,6 +203,7 @@ impl Screen {
 
     pub fn clear(&mut self) -> Result<()> {
         self.view.transcript = Transcript::default();
+        self.view.reply.clear();
         self.view.editor.clear_history();
         self.view.scroll = 0;
         self.view.exit.disarm();
@@ -184,6 +228,11 @@ impl Screen {
                 Event::Key(key) if key.kind != KeyEventKind::Release => {
                     self.handle_key(key, prompt)
                 }
+                Event::Mouse(mouse) => match mouse.kind {
+                    MouseEventKind::ScrollUp => self.scroll_up(WHEEL_ROWS),
+                    MouseEventKind::ScrollDown => self.scroll_down(WHEEL_ROWS),
+                    _ => None,
+                },
                 Event::Paste(value) => {
                     self.view.exit.disarm();
                     self.view.editor.paste(&value);
@@ -227,6 +276,17 @@ impl Screen {
         }
 
         self.view.exit.disarm();
+        let shift = key.modifiers.contains(KeyModifiers::SHIFT);
+        match key.code {
+            KeyCode::PageUp => return self.scroll_up(self.view.page_size),
+            KeyCode::PageDown => return self.scroll_down(self.view.page_size),
+            KeyCode::Up if shift || control => return self.scroll_up(1),
+            KeyCode::Down if shift || control => return self.scroll_down(1),
+            KeyCode::Home if control => return self.scroll_up(usize::MAX),
+            KeyCode::End if control => return self.scroll_down(usize::MAX),
+            _ => {}
+        }
+        let editor = &mut self.view.editor;
         if control {
             match key.code {
                 KeyCode::Char('d' | 'D') if editor.is_empty() => return Some(Input::Eof),
@@ -250,16 +310,23 @@ impl Screen {
             KeyCode::End => editor.end(),
             KeyCode::Up if prompt == Prompt::Chat => editor.previous(),
             KeyCode::Down if prompt == Prompt::Chat => editor.next(),
-            KeyCode::PageUp => {
-                self.view.scroll =
-                    (self.view.scroll + self.view.page_size).min(self.view.max_scroll);
-            }
-            KeyCode::PageDown => {
-                self.view.scroll = self.view.scroll.saturating_sub(self.view.page_size)
-            }
             KeyCode::Char(character) => editor.insert(character),
             _ => {}
         }
+        None
+    }
+
+    fn scroll_up(&mut self, rows: usize) -> Option<Input> {
+        self.view.scroll = self
+            .view
+            .scroll
+            .saturating_add(rows)
+            .min(self.view.max_scroll);
+        None
+    }
+
+    fn scroll_down(&mut self, rows: usize) -> Option<Input> {
+        self.view.scroll = self.view.scroll.saturating_sub(rows);
         None
     }
 
@@ -272,37 +339,15 @@ impl Screen {
 }
 
 impl Transcript {
-    fn write(&mut self, tone: Tone, value: &str, finish: bool) {
-        let value = text(value).replace('\t', "    ");
-        if self.rows.back().is_some_and(|row| row.tone != tone) {
-            self.open = false;
-        }
-        if value.is_empty() && finish && !self.open {
-            self.rows.push_back(Row {
-                tone,
-                content: String::new(),
-            });
-        }
-        for part in value.split_inclusive('\n') {
-            if !self.open {
-                self.rows.push_back(Row {
-                    tone,
-                    content: String::new(),
-                });
-            }
-            let content = part.trim_end_matches('\n');
-            self.rows.back_mut().unwrap().content.push_str(content);
-            self.bytes += content.len();
-            self.open = !part.ends_with('\n');
-        }
-        if finish {
-            self.open = false;
+    fn extend(&mut self, rows: impl IntoIterator<Item = Row>) {
+        for row in rows {
+            self.bytes += row.bytes();
+            self.rows.push_back(row);
         }
         while self.rows.len() > TRANSCRIPT_ROWS || self.bytes > TRANSCRIPT_LIMIT {
             if let Some(row) = self.rows.pop_front() {
-                self.bytes -= row.content.len();
+                self.bytes -= row.bytes();
             }
         }
-        self.open &= !self.rows.is_empty();
     }
 }

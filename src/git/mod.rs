@@ -1,11 +1,15 @@
+mod actions;
 mod command;
+mod github;
+mod state;
 
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use anyhow::{Context, Result, bail, ensure};
 use serde::Deserialize;
 
 use command::{capture, git, run};
+pub use github::{NewRelease, RepoEdit, Visibility, gh_installed};
 
 pub const CONTEXT_LIMIT: usize = 32 * 1024;
 pub const DISPLAY_LIMIT: usize = 64 * 1024;
@@ -26,6 +30,14 @@ pub struct StagedState {
 pub enum Diff {
     Staged,
     Working,
+}
+
+#[derive(Clone, Copy, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DiffFormat {
+    #[default]
+    Patch,
+    Summary,
 }
 
 impl Diff {
@@ -64,17 +76,40 @@ impl Repository {
     }
 
     pub fn diff(&self, kind: Diff, limit: usize) -> Result<String> {
-        let mut args = vec!["diff", "--no-color", "--no-ext-diff", "--no-textconv"];
+        self.scoped_diff(kind, DiffFormat::Patch, None, limit)
+    }
+
+    pub fn scoped_diff(
+        &self,
+        kind: Diff,
+        format: DiffFormat,
+        path: Option<&str>,
+        limit: usize,
+    ) -> Result<String> {
+        let mut args = vec![
+            "--literal-pathspecs",
+            "diff",
+            "--no-color",
+            "--no-ext-diff",
+            "--no-textconv",
+        ];
         if matches!(kind, Diff::Staged) {
             args.push("--cached");
         }
+        match format {
+            DiffFormat::Patch => args.push("--patch"),
+            DiffFormat::Summary => args.extend(["--stat", "--compact-summary"]),
+        }
         args.push("--");
+        if let Some(path) = path {
+            args.push(relative_path(path)?);
+        }
         run(&self.root, &args, limit)
     }
 
     pub fn log(&self, limit: usize, output_limit: usize) -> Result<String> {
         if self.resolve_commit("HEAD")?.is_none() {
-            return Ok("No commits yet.".into());
+            return Ok("No commits on the current branch yet.".into());
         }
         let count = format!("--max-count={limit}");
         run(
@@ -138,28 +173,10 @@ impl Repository {
     }
 
     pub fn staged_state(&self) -> Result<StagedState> {
-        let markers = run(
-            &self.root,
-            &[
-                "rev-parse",
-                "--path-format=absolute",
-                "--git-path",
-                "MERGE_HEAD",
-                "--git-path",
-                "CHERRY_PICK_HEAD",
-                "--git-path",
-                "REVERT_HEAD",
-                "--git-path",
-                "rebase-apply",
-                "--git-path",
-                "rebase-merge",
-                "--git-path",
-                "sequencer",
-            ],
-            DISPLAY_LIMIT,
-        )?;
         ensure!(
-            !markers.lines().any(|path| Path::new(path).exists()),
+            self.operations()?
+                .into_iter()
+                .all(|operation| operation == state::Operation::Bisect),
             "Finish the Git operation in progress before using /commit."
         );
         let reference = run(
@@ -216,7 +233,7 @@ impl Repository {
                         break;
                     }
                 }
-                resolved.context("Choose a base with /pr <branch> or gitbot pr --base <branch>.")?
+                resolved.context("Choose a base with /pr <branch> or kommit pr --base <branch>.")?
             }
         };
         let diff = self.diff_commits(&id, &head, CONTEXT_LIMIT)?;
@@ -259,4 +276,18 @@ impl Repository {
             _ => bail!("{}", output.failure(&command)),
         }
     }
+}
+
+/// Accepts only a plain relative path that stays inside the repository.
+pub(crate) fn relative_path(path: &str) -> Result<&str> {
+    let path = path.trim();
+    ensure!(
+        !path.is_empty()
+            && !path.contains('\0')
+            && Path::new(path)
+                .components()
+                .all(|component| matches!(component, Component::Normal(_) | Component::CurDir)),
+        "Choose a relative path inside the repository: {path}"
+    );
+    Ok(path)
 }

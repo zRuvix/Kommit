@@ -3,7 +3,7 @@ mod git;
 use serde::Serialize;
 use serde_json::Value;
 
-pub use git::GitTools;
+pub use git::{Gate, GitTools};
 
 #[derive(Serialize)]
 pub struct ToolDefinition {

@@ -12,6 +12,10 @@ pub(super) struct Output {
 }
 
 impl Output {
+    pub fn stderr(&self) -> &str {
+        &self.stderr
+    }
+
     pub fn failure(&self, args: &[&str]) -> String {
         if self.stderr.trim().is_empty() {
             format!("git {} exited with {}.", args[0], self.status)
@@ -26,7 +30,7 @@ pub(super) fn git(root: &Path) -> Command {
     command
         .current_dir(root)
         .arg("--no-pager")
-        .env_remove("GITBOT_API_KEY");
+        .env_remove("KOMMIT_API_KEY");
     command
 }
 
@@ -37,15 +41,48 @@ pub(super) fn run(root: &Path, args: &[&str], limit: usize) -> Result<String> {
 }
 
 pub(super) fn capture(root: &Path, args: &[&str], limit: usize) -> Result<Output> {
-    let mut child = git(root)
+    let mut command = git(root);
+    command
         .args(["--no-optional-locks", "-c", "core.fsmonitor=false"])
         .env("GIT_NO_LAZY_FETCH", "1")
-        .args(args)
+        .args(args);
+    collect(
+        command,
+        limit,
+        "Could not start Git. Make sure git is installed and on PATH.",
+    )
+}
+
+/// Runs the GitHub CLI in the repository without any interactive prompt.
+pub(super) fn gh(root: &Path, args: &[&str], limit: usize) -> Result<Output> {
+    let mut command = Command::new("gh");
+    command
+        .current_dir(root)
+        .env_remove("KOMMIT_API_KEY")
+        .env("GH_PROMPT_DISABLED", "1")
+        .env("GH_NO_UPDATE_NOTIFIER", "1")
+        .env("GH_SPINNER_DISABLED", "1")
+        .env("NO_COLOR", "1")
+        .env("GH_PAGER", "")
+        .args(args);
+    collect(
+        command,
+        limit,
+        "Could not start the GitHub CLI. Install gh and run gh auth login.",
+    )
+}
+
+fn collect(mut command: Command, limit: usize, missing: &'static str) -> Result<Output> {
+    let mut child = command
+        // Fail fast instead of waiting on a credential or editor prompt nobody can see.
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_EDITOR", "true")
+        .env("GCM_INTERACTIVE", "never")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .context("Could not start Git. Make sure git is installed and on PATH.")?;
+        .context(missing)?;
     let stdout = child.stdout.take().unwrap();
     let stderr = child.stderr.take().unwrap();
     thread::scope(|scope| {

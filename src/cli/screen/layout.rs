@@ -4,7 +4,8 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Paragraph, Wrap};
 
-use super::{Prompt, ScreenInfo, Tone, View};
+use super::{Prompt, Row, ScreenInfo, Tone, View};
+use crate::cli::markdown;
 use crate::cli::terminal::EXIT_HINT;
 
 pub(super) fn render(frame: &mut Frame<'_>, view: &mut View) {
@@ -48,7 +49,7 @@ fn header(frame: &mut Frame<'_>, area: Rect, info: &ScreenInfo, color: bool) {
     let lines = vec![
         Line::from(vec![
             Span::styled("  ●─┐   ", accent),
-            Span::styled("GitBot", accent),
+            Span::styled("Kommit", accent),
             Span::styled(concat!("  v", env!("CARGO_PKG_VERSION")), subtle),
         ]),
         Line::from(vec![
@@ -67,11 +68,16 @@ fn transcript(frame: &mut Frame<'_>, area: Rect, view: &mut View) {
         horizontal: u16::from(area.width > 20),
         vertical: 0,
     });
+    let preview = markdown::render(&view.reply, true);
     let rows = view
         .transcript
         .rows
         .iter()
-        .map(|row| Line::styled(row.content.as_str(), style(row.tone, view.color)))
+        .map(|row| match row {
+            Row::Text(tone, value) => Line::styled(value.as_str(), style(*tone, view.color)),
+            Row::Reply(line) => markdown_line(line, view.color),
+        })
+        .chain(preview.iter().map(|line| markdown_line(line, view.color)))
         .collect::<Vec<_>>();
     let paragraph = Paragraph::new(rows).wrap(Wrap { trim: false });
     view.max_scroll = paragraph
@@ -86,18 +92,55 @@ fn transcript(frame: &mut Frame<'_>, area: Rect, view: &mut View) {
     );
 }
 
+fn markdown_line(line: &markdown::Line, color: bool) -> Line<'_> {
+    Line::from(
+        line.spans
+            .iter()
+            .map(|span| {
+                let mut style = Style::default();
+                let format = span.style;
+                if format.heading || format.bold {
+                    style = style.add_modifier(Modifier::BOLD);
+                }
+                if format.heading && color {
+                    style = style.fg(Color::Rgb(113, 224, 222));
+                }
+                if format.italic {
+                    style = style.add_modifier(Modifier::ITALIC);
+                }
+                if format.strike {
+                    style = style.add_modifier(Modifier::CROSSED_OUT);
+                }
+                if format.link {
+                    style = style.add_modifier(Modifier::UNDERLINED);
+                }
+                if (format.code || format.link) && color {
+                    style = style.fg(Color::Rgb(153, 219, 204));
+                }
+                let text = if span.text.contains('\t') {
+                    Cow::Owned(span.text.replace('\t', "    "))
+                } else {
+                    Cow::Borrowed(span.text.as_str())
+                };
+                Span::styled(text, style)
+            })
+            .collect::<Vec<_>>(),
+    )
+}
+
 fn composer(frame: &mut Frame<'_>, area: Rect, view: &View) {
     if area.height == 0 || area.width < 3 {
         return;
     }
     let (title, placeholder) = match view.prompt {
-        Some(Prompt::Chat) => ("Ask GitBot", "Ask about your changes or type /help"),
+        Some(Prompt::Chat) => ("Ask Kommit", "Ask about your changes or type /help"),
         Some(Prompt::ConfirmCommit) => (
             "Commit staged changes?",
             "y commit  ·  e edit  ·  Enter cancel",
         ),
+        Some(Prompt::ConfirmAction) => ("Allow this Git action?", "y allow  ·  Enter decline"),
         Some(Prompt::EditSubject) => ("Edit commit subject", "Enter a single-line commit subject"),
-        None => ("GitBot", "Working…"),
+        None => ("Kommit", "Working…"),
     };
 
     let accent = style(Tone::Heading, view.color);
@@ -154,10 +197,12 @@ fn footer(frame: &mut Frame<'_>, area: Rect, info: &ScreenInfo, color: bool) {
     ]);
     let mut keys = vec![
         Span::styled(info.context, label),
+        Span::styled("  ·  ", quiet),
+        Span::styled(info.approval, label),
         Span::styled(format!("  ·  {} tools", info.tools), quiet),
     ];
-    if right.width >= 42 {
-        keys.push(Span::styled("  ·  /tools  ·  PgUp scroll", quiet));
+    if right.width >= 56 {
+        keys.push(Span::styled("  ·  wheel/PgUp scroll", quiet));
     }
     keys.push(Span::raw(" "));
     frame.render_widget(status, left);
@@ -181,3 +226,4 @@ fn colored(color: Color, enabled: bool) -> Style {
         Style::default()
     }
 }
+use std::borrow::Cow;

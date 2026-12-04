@@ -43,14 +43,47 @@ impl ChatContext {
     }
 }
 
+/// How much Kommit may change the repository without asking first.
+#[derive(Clone, Copy, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum Approval {
+    /// Inspect only. Kommit suggests commands instead of running them.
+    ReadOnly,
+    /// Ask before every change to the repository.
+    Ask,
+    /// Run local changes (stage, commit, branch, stash) directly; ask before pushing or pulling.
+    #[default]
+    Auto,
+}
+
+impl Approval {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::ReadOnly => "read-only",
+            Self::Ask => "ask",
+            Self::Auto => "auto",
+        }
+    }
+
+    pub fn parse(value: &str) -> Result<Self> {
+        match value {
+            "read-only" | "readonly" | "off" => Ok(Self::ReadOnly),
+            "ask" => Ok(Self::Ask),
+            "auto" => Ok(Self::Auto),
+            _ => bail!("Set approval to read-only, ask, or auto."),
+        }
+    }
+}
+
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
     pub model: Option<String>,
     pub base_url: Option<String>,
-    #[serde(alias = "GITBOT_API_KEY")]
+    #[serde(alias = "KOMMIT_API_KEY")]
     pub api_key: Option<String>,
     pub context: ChatContext,
+    pub approval: Approval,
     // Accept configs from versions that exposed a custom system prompt.
     #[serde(rename = "system_prompt")]
     _legacy_system_prompt: Option<IgnoredAny>,
@@ -71,7 +104,7 @@ impl ConfigFile {
             None => Ok(Self {
                 path: env::home_dir()
                     .context("Could not find your home directory. Pass --config <FILE>.")?
-                    .join(".gitbot")
+                    .join(".kommit")
                     .join("config.toml"),
                 explicit: false,
             }),
@@ -84,10 +117,13 @@ impl ConfigFile {
 
     pub fn load(&self) -> Result<Settings> {
         let mut settings = self.read_settings()?;
-        settings.model = env_value("GITBOT_MODEL").or(settings.model);
-        settings.base_url = env_value("GITBOT_BASE_URL").or(settings.base_url);
-        if let Some(value) = env_value("GITBOT_CONTEXT") {
-            settings.context = ChatContext::parse(&value).context("Invalid GITBOT_CONTEXT")?;
+        settings.model = env_value("KOMMIT_MODEL").or(settings.model);
+        settings.base_url = env_value("KOMMIT_BASE_URL").or(settings.base_url);
+        if let Some(value) = env_value("KOMMIT_CONTEXT") {
+            settings.context = ChatContext::parse(&value).context("Invalid KOMMIT_CONTEXT")?;
+        }
+        if let Some(value) = env_value("KOMMIT_APPROVAL") {
+            settings.approval = Approval::parse(&value).context("Invalid KOMMIT_APPROVAL")?;
         }
         Ok(settings)
     }
@@ -141,7 +177,7 @@ impl ConfigFile {
                 format!(" at line {line}")
             });
             anyhow!(
-                "Invalid configuration in {}{location}. Expected model, base_url, and api_key strings and a context of off, status, staged, working, or repo.",
+                "Invalid configuration in {}{location}. Expected model, base_url, and api_key strings, a context of off, status, staged, working, or repo, and an approval of read-only, ask, or auto.",
                 self.path.display()
             )
         })

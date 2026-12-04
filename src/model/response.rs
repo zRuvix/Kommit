@@ -6,11 +6,11 @@ use serde::Deserialize;
 
 use super::message::ToolCall;
 
-const REPLY_LIMIT: usize = 24 * 1024;
+const REPLY_LIMIT: usize = 48 * 1024;
 const EVENT_LIMIT: usize = 128 * 1024;
-const MAX_TOOL_CALLS: usize = 4;
+const MAX_TOOL_CALLS: usize = 16;
 const REQUEST_FIELD_LIMIT: usize = 128;
-const ARGUMENT_LIMIT: usize = 4 * 1024;
+const ARGUMENT_LIMIT: usize = 16 * 1024;
 
 #[derive(Default)]
 pub struct Completion {
