@@ -24,6 +24,7 @@ const MARKER: &str = " hook --agent ";
 /// Written by Kommit 0.1 and GitBot; still removed on uninstall.
 const LEGACY_MARKER: &str = " auto --from-hook";
 const STATUS: &str = "Kommit is committing the changes";
+const ANTIGRAVITY_HOOK: &str = "kommit-stop";
 
 /// The command a Stop hook runs. Forward slashes work in Git Bash and PowerShell.
 pub fn hook_command(exe: &Path, agent: Trigger) -> String {
@@ -115,6 +116,119 @@ fn sync_codex_at(path: &Path, registry: &crate::bot::Registry, exe: &Path) -> Re
     } else {
         CodexHook::NotNeeded
     })
+}
+
+/// A shared hook lets each provider send events for the actual workspace. The
+/// registry decides whether Kommit listens to that provider in the repository.
+pub fn sync_external(source: Trigger, registry: &crate::bot::Registry, exe: &Path) -> Result<()> {
+    let enabled = registry
+        .bots
+        .iter()
+        .any(|bot| bot.triggers.listens_to(source));
+    let path = external_path(source)?;
+    let command = enabled.then(|| hook_command(exe, source));
+    sync_external_at(&path, source, command.as_deref())
+}
+
+pub fn external_hook_installed(source: Trigger) -> bool {
+    external_path(source).is_ok_and(|path| {
+        read_json(&path).is_ok_and(|settings| external_commands(&settings, source).next().is_some())
+    })
+}
+
+fn external_path(source: Trigger) -> Result<PathBuf> {
+    let home = std::env::home_dir().context("Could not find your home directory.")?;
+    Ok(match source {
+        Trigger::GrokBuild => home.join(".grok/hooks/kommit.json"),
+        Trigger::Antigravity => home.join(".gemini/config/hooks.json"),
+        _ => anyhow::bail!("{} has no external hook file.", source.label()),
+    })
+}
+
+fn external_commands(settings: &Value, source: Trigger) -> impl Iterator<Item = &str> {
+    let grok = (source == Trigger::GrokBuild)
+        .then_some(settings)
+        .into_iter()
+        .flat_map(stop_entries);
+    let antigravity = (source == Trigger::Antigravity)
+        .then(|| settings[ANTIGRAVITY_HOOK]["Stop"].as_array())
+        .flatten()
+        .into_iter()
+        .flatten();
+    let marker = format!("{MARKER}{}", source.name());
+    grok.chain(antigravity)
+        .filter_map(|handler| handler["command"].as_str())
+        .filter(move |command| command.ends_with(&marker))
+}
+
+fn sync_external_at(path: &Path, source: Trigger, command: Option<&str>) -> Result<()> {
+    let mut settings = match read_json(path) {
+        Ok(settings) => settings,
+        Err(_) if command.is_none() => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    let installed: Vec<_> = external_commands(&settings, source).collect();
+    if installed == command.as_slice() {
+        return Ok(());
+    }
+
+    match source {
+        Trigger::GrokBuild => {
+            remove_matching_entries(&mut settings, |hook| is_for(hook, source));
+            if let Some(command) = command {
+                let root = settings
+                    .as_object_mut()
+                    .context("Grok Build hooks must be a JSON object.")?;
+                let hooks = root
+                    .entry("hooks")
+                    .or_insert_with(|| json!({}))
+                    .as_object_mut()
+                    .context("Grok Build hooks must be a JSON object.")?;
+                hooks
+                    .entry("Stop")
+                    .or_insert_with(|| json!([]))
+                    .as_array_mut()
+                    .context("Grok Build Stop hooks must be a JSON array.")?
+                    .push(
+                        json!({"hooks": [{"type": "command", "command": command, "timeout": 10}]}),
+                    );
+            }
+        }
+        Trigger::Antigravity => {
+            let root = settings
+                .as_object_mut()
+                .context("Antigravity hooks must be a JSON object.")?;
+            if let Some(command) = command {
+                let definition = root
+                    .entry(ANTIGRAVITY_HOOK)
+                    .or_insert_with(|| json!({}))
+                    .as_object_mut()
+                    .context("The Kommit hook definition must be a JSON object.")?;
+                let stop = definition
+                    .entry("Stop")
+                    .or_insert_with(|| json!([]))
+                    .as_array_mut()
+                    .context("Antigravity Stop hooks must be a JSON array.")?;
+                stop.retain(|handler| !is_for(handler, source));
+                stop.push(json!({"type": "command", "command": command, "timeout": 10}));
+            } else if let Some(definition) = root
+                .get_mut(ANTIGRAVITY_HOOK)
+                .and_then(Value::as_object_mut)
+            {
+                if let Some(stop) = definition.get_mut("Stop").and_then(Value::as_array_mut) {
+                    stop.retain(|handler| !is_for(handler, source));
+                    if stop.is_empty() {
+                        definition.remove("Stop");
+                    }
+                }
+                if definition.is_empty() {
+                    root.remove(ANTIGRAVITY_HOOK);
+                }
+            }
+        }
+        _ => unreachable!("external hook provider"),
+    }
+    write_json(path, &settings)
 }
 
 fn install_in(path: &Path, command: &str) -> Result<()> {
@@ -214,8 +328,20 @@ fn is_ours(hook: &Value) -> bool {
         .is_some_and(|command| command.contains(MARKER) || command.contains(LEGACY_MARKER))
 }
 
+fn is_for(hook: &Value, source: Trigger) -> bool {
+    hook["command"].as_str().is_some_and(|command| {
+        command
+            .split_once(MARKER)
+            .is_some_and(|(_, agent)| agent == source.name())
+    })
+}
+
 /// Removes Kommit's Stop hooks and any groups left empty. Returns how many were removed.
 fn remove_entries(settings: &mut Value) -> usize {
+    remove_matching_entries(settings, is_ours)
+}
+
+fn remove_matching_entries(settings: &mut Value, matches: impl Fn(&Value) -> bool) -> usize {
     let Some(groups) = settings
         .get_mut("hooks")
         .and_then(|hooks| hooks.get_mut("Stop"))
@@ -224,17 +350,14 @@ fn remove_entries(settings: &mut Value) -> usize {
         return 0;
     };
     let mut removed = 0;
-    for group in groups.iter_mut() {
+    groups.retain_mut(|group| {
         if let Some(hooks) = group.get_mut("hooks").and_then(Value::as_array_mut) {
             let before = hooks.len();
-            hooks.retain(|hook| !is_ours(hook));
+            hooks.retain(|hook| !matches(hook));
             removed += before - hooks.len();
+            return before == 0 || !hooks.is_empty();
         }
-    }
-    groups.retain(|group| {
-        group["hooks"]
-            .as_array()
-            .is_none_or(|hooks| !hooks.is_empty())
+        true
     });
     if groups.is_empty()
         && let Some(hooks) = settings.get_mut("hooks").and_then(Value::as_object_mut)
@@ -362,6 +485,36 @@ mod tests {
             sync_codex_at(&path, &registry, exe).unwrap(),
             CodexHook::Removed
         );
+    }
+
+    #[test]
+    fn external_hooks_preserve_other_hooks_and_remove_only_kommit() {
+        use super::{external_commands, hook_command, read_json, sync_external_at};
+        use crate::events::Trigger;
+        use crate::testing::TempDir;
+
+        let dir = TempDir::new();
+        let grok =
+            json!({"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "notify"}]}]}});
+        let antigravity =
+            json!({"local-check": {"Stop": [{"type": "command", "command": "notify"}]}});
+        for (source, original) in [
+            (Trigger::GrokBuild, grok),
+            (Trigger::Antigravity, antigravity),
+        ] {
+            let path = dir.path().join(format!("{}.json", source.name()));
+            super::write_json(&path, &original).unwrap();
+            let command = hook_command(Path::new("C:/bin/kommit.exe"), source);
+            sync_external_at(&path, source, Some(&command)).unwrap();
+            sync_external_at(&path, source, Some(&command)).unwrap();
+            let settings = read_json(&path).unwrap();
+            assert_eq!(
+                external_commands(&settings, source).collect::<Vec<_>>(),
+                [&command]
+            );
+            sync_external_at(&path, source, None).unwrap();
+            assert_eq!(read_json(&path).unwrap(), original);
+        }
     }
 
     #[test]

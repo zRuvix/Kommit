@@ -38,6 +38,15 @@ pub struct Session {
     pub agent_message: Option<String>,
 }
 
+impl Session {
+    pub(crate) fn from_messages(request: Option<&str>, agent_message: Option<&str>) -> Self {
+        Self {
+            request: request.map(|text| text.chars().take(PROMPT_LIMIT).collect()),
+            agent_message: agent_message.map(|text| text.chars().take(MESSAGE_LIMIT).collect()),
+        }
+    }
+}
+
 /// Runs a bot once (plus follow-up passes) and returns how it ended.
 /// `on_event` sees each event as it is written to the log.
 pub fn run(
@@ -391,7 +400,7 @@ pub enum HookOutcome {
     Ignored(&'static str),
 }
 
-/// Handles a Claude Code or Codex Stop hook event (its JSON on stdin). Finds
+/// Handles a coding agent's completion event (JSON from the hook or T3 watcher). Finds
 /// the bot for the event's folder, saves the session for the run, and calls
 /// `start` to launch the run in the background.
 pub fn handle_hook(
@@ -400,24 +409,90 @@ pub fn handle_hook(
     input: &[u8],
     start: impl FnOnce(&Bot) -> Result<()>,
 ) -> Result<HookOutcome> {
-    let hook: Value = serde_json::from_slice(input).unwrap_or(Value::Null);
-    let dir = hook["cwd"]
-        .as_str()
-        .map(PathBuf::from)
-        .map_or_else(std::env::current_dir, Ok)?;
-    let Ok(repo) = Repository::discover(&dir) else {
+    let Ok(hook) = serde_json::from_slice::<Value>(input) else {
+        return Ok(HookOutcome::Ignored("invalid hook data"));
+    };
+    if !is_completion(source, &hook) {
+        return Ok(HookOutcome::Ignored(
+            "the agent did not finish successfully",
+        ));
+    }
+    let dir = hook_text(&hook, &["cwd", "workspaceRoot"])
+        .or_else(|| single_workspace(&hook))
+        .map(PathBuf::from);
+    let dir = match dir {
+        Some(dir) if dir.is_absolute() => dir,
+        None if matches!(source, Trigger::Claude | Trigger::Codex) => std::env::current_dir()?,
+        _ => return Ok(HookOutcome::Ignored("no unambiguous workspace")),
+    };
+    let session = Session {
+        request: hook_text(&hook, &["lastUserInput", "last_user_input"])
+            .map(|text| text.chars().take(PROMPT_LIMIT).collect())
+            .or_else(|| {
+                hook_text(&hook, &["transcript_path", "transcriptPath"])
+                    .and_then(|path| last_user_prompt(Path::new(path)).ok().flatten())
+            }),
+        agent_message: hook_text(&hook, &["last_assistant_message", "lastAssistantMessage"])
+            .map(|text| text.chars().take(MESSAGE_LIMIT).collect()),
+    };
+    handle_completion(home, source, &dir, &session, start)
+}
+
+fn hook_text<'a>(hook: &'a Value, fields: &[&str]) -> Option<&'a str> {
+    fields
+        .iter()
+        .filter_map(|field| hook[*field].as_str())
+        .find(|text| !text.trim().is_empty())
+}
+
+fn single_workspace(hook: &Value) -> Option<&str> {
+    ["workspacePaths", "workspace_paths", "workspace_roots"]
+        .into_iter()
+        .find_map(|field| {
+            let [workspace] = hook[field].as_array()?.as_slice() else {
+                return None;
+            };
+            workspace.as_str().filter(|path| !path.is_empty())
+        })
+}
+
+fn is_completion(source: Trigger, hook: &Value) -> bool {
+    let event = hook_text(hook, &["hookEventName", "hook_event_name"]);
+    match source {
+        Trigger::GrokBuild => {
+            event.is_some_and(|event| event.eq_ignore_ascii_case("stop"))
+                && (hook["reason"] == "end_turn"
+                    || (hook["reason"].is_null() && hook["status"] == "completed"))
+        }
+        Trigger::Antigravity => {
+            event == Some("Stop")
+                && (hook["fullyIdle"] == true || hook["fully_idle"] == true)
+                && matches!(
+                    hook_text(hook, &["terminationReason", "termination_reason"]),
+                    Some("NO_TOOL_CALL" | "TERMINAL_STEP_TYPE")
+                )
+                && hook_text(hook, &["error"]).is_none()
+        }
+        Trigger::Claude | Trigger::Codex => hook.is_object(),
+        _ => false,
+    }
+}
+
+pub(crate) fn handle_completion(
+    home: &Home,
+    source: Trigger,
+    dir: &Path,
+    session: &Session,
+    start: impl FnOnce(&Bot) -> Result<()>,
+) -> Result<HookOutcome> {
+    let Ok(repo) = Repository::discover(dir) else {
         return Ok(HookOutcome::Ignored("not a Git repository"));
     };
     let registry = Registry::load(home)?;
     let Some(bot) = registry.for_repo(repo.root()) else {
         return Ok(HookOutcome::Ignored("no bot watches this repository"));
     };
-    let enabled = match source {
-        Trigger::Claude => bot.triggers.claude,
-        Trigger::Codex => bot.triggers.codex,
-        Trigger::Quiet | Trigger::Manual => true,
-    };
-    if bot.paused || !enabled {
+    if bot.paused || !bot.triggers.listens_to(source) {
         return Ok(HookOutcome::Ignored(
             "the bot is paused or ignores this agent",
         ));
@@ -425,17 +500,9 @@ pub fn handle_hook(
     if !repo.has_changes()? {
         return Ok(HookOutcome::Ignored("nothing changed"));
     }
-    let session = Session {
-        request: hook["transcript_path"]
-            .as_str()
-            .and_then(|path| last_user_prompt(Path::new(path)).ok().flatten()),
-        agent_message: hook["last_assistant_message"]
-            .as_str()
-            .map(|text| text.chars().take(MESSAGE_LIMIT).collect()),
-    };
     let dir = home.bot_dir(&bot.id);
     fs::create_dir_all(&dir)?;
-    fs::write(dir.join("session.json"), serde_json::to_vec(&session)?)?;
+    fs::write(dir.join("session.json"), serde_json::to_vec(session)?)?;
     start(bot)?;
     Ok(HookOutcome::Started(bot.id.clone()))
 }
@@ -835,6 +902,105 @@ exit 1
             .unwrap(),
             HookOutcome::Ignored(_)
         ));
+    }
+
+    #[test]
+    fn new_provider_hooks_require_successful_workspace_completions() {
+        let f = fixture(false);
+        f.repo.write("notes.txt", "notes\n");
+        let never = |_: &Bot| -> anyhow::Result<()> { panic!("must not start") };
+        let grok = json!({
+            "hookEventName": "stop", "reason": "end_turn", "cwd": f.repo.path,
+            "lastAssistantMessage": "Updated the notes."
+        });
+        assert!(matches!(
+            handle_hook(
+                &f.home,
+                Trigger::GrokBuild,
+                grok.to_string().as_bytes(),
+                never
+            )
+            .unwrap(),
+            HookOutcome::Ignored(_)
+        ));
+
+        let mut registry = Registry::load(&f.home).unwrap();
+        let triggers = &mut registry.find_mut("app").unwrap().triggers;
+        triggers.grok = true;
+        triggers.antigravity = true;
+        registry.save().unwrap();
+        let mut shutdown = grok.clone();
+        shutdown["reason"] = "shutdown".into();
+        assert!(matches!(
+            handle_hook(
+                &f.home,
+                Trigger::GrokBuild,
+                shutdown.to_string().as_bytes(),
+                never
+            )
+            .unwrap(),
+            HookOutcome::Ignored(_)
+        ));
+        assert_eq!(
+            handle_hook(
+                &f.home,
+                Trigger::GrokBuild,
+                grok.to_string().as_bytes(),
+                |_| Ok(())
+            )
+            .unwrap(),
+            HookOutcome::Started("app".into())
+        );
+        assert_eq!(
+            super::take_session(&f.home.bot_dir("app"))
+                .agent_message
+                .as_deref(),
+            Some("Updated the notes.")
+        );
+
+        let mut agy = json!({
+            "hookEventName": "Stop", "fullyIdle": false, "terminationReason": "NO_TOOL_CALL",
+            "workspacePaths": [f.repo.path], "lastUserInput": "Update the notes."
+        });
+        assert!(matches!(
+            handle_hook(
+                &f.home,
+                Trigger::Antigravity,
+                agy.to_string().as_bytes(),
+                never
+            )
+            .unwrap(),
+            HookOutcome::Ignored(_)
+        ));
+        agy["fullyIdle"] = true.into();
+        assert_eq!(
+            handle_hook(
+                &f.home,
+                Trigger::Antigravity,
+                agy.to_string().as_bytes(),
+                |_| Ok(())
+            )
+            .unwrap(),
+            HookOutcome::Started("app".into())
+        );
+        assert_eq!(
+            super::take_session(&f.home.bot_dir("app"))
+                .request
+                .as_deref(),
+            Some("Update the notes.")
+        );
+
+        agy["workspacePaths"] = json!([f.repo.path, f.repo.path.join("other")]);
+        assert_eq!(
+            handle_hook(
+                &f.home,
+                Trigger::Antigravity,
+                agy.to_string().as_bytes(),
+                never
+            )
+            .unwrap(),
+            HookOutcome::Ignored("no unambiguous workspace")
+        );
     }
 
     #[test]

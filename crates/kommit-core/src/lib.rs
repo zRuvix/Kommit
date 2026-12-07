@@ -14,6 +14,7 @@ pub mod hooks;
 mod model;
 mod prompt;
 pub mod run;
+pub mod t3;
 #[cfg(test)]
 mod testing;
 mod time;

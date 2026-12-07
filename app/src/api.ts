@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
-export type Trigger = "claude" | "codex" | "quiet" | "manual";
+export type Trigger = "claude" | "codex" | "t3-code" | "grok-build" | "antigravity" | "quiet" | "manual";
 export type RunStatus = "committed" | "nothing" | "failed";
 
 export type EventKind =
@@ -23,7 +23,7 @@ export type Bot = {
   name: string;
   repo: string;
   push: boolean;
-  triggers: { claude: boolean; codex: boolean; quiet: boolean };
+  triggers: { claude: boolean; codex: boolean; t3: boolean; grok: boolean; antigravity: boolean; quiet: boolean };
   quiet_secs: number;
   paused: boolean;
   created_ms: number;

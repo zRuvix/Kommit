@@ -19,6 +19,11 @@ const LOG_LIMIT: u64 = 4 * 1024 * 1024;
 pub enum Trigger {
     Claude,
     Codex,
+    #[serde(rename = "t3-code")]
+    T3Code,
+    #[serde(rename = "grok-build")]
+    GrokBuild,
+    Antigravity,
     Quiet,
     Manual,
 }
@@ -28,8 +33,23 @@ impl Trigger {
         match self {
             Self::Claude => "claude",
             Self::Codex => "codex",
+            Self::T3Code => "t3-code",
+            Self::GrokBuild => "grok-build",
+            Self::Antigravity => "antigravity",
             Self::Quiet => "quiet",
             Self::Manual => "manual",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Claude => "Claude Code",
+            Self::Codex => "Codex",
+            Self::T3Code => "T3 Code",
+            Self::GrokBuild => "Grok Build",
+            Self::Antigravity => "Antigravity",
+            Self::Quiet => "Quiet files",
+            Self::Manual => "Manual run",
         }
     }
 
@@ -37,9 +57,14 @@ impl Trigger {
         match value {
             "claude" => Ok(Self::Claude),
             "codex" => Ok(Self::Codex),
+            "t3" | "t3-code" => Ok(Self::T3Code),
+            "grok" | "grok-build" => Ok(Self::GrokBuild),
+            "antigravity" => Ok(Self::Antigravity),
             "quiet" => Ok(Self::Quiet),
             "manual" => Ok(Self::Manual),
-            _ => anyhow::bail!("Unknown trigger {value}. Use claude, codex, quiet, or manual."),
+            _ => anyhow::bail!(
+                "Unknown trigger {value}. Use claude, codex, t3-code, grok-build, antigravity, quiet, or manual."
+            ),
         }
     }
 }

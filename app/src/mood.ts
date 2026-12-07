@@ -46,7 +46,9 @@ export function moodOf(bot: Bot, now: number): Mood {
 }
 
 function waitingFor(bot: Bot): string {
-  const { claude, codex, quiet } = bot.triggers;
+  const { claude, codex, t3, grok, antigravity, quiet } = bot.triggers;
+  const other = [t3 && "T3 Code", grok && "Grok Build", antigravity && "Antigravity"].filter(Boolean);
+  if (other.length) return !claude && !codex && other.length === 1 ? `Waiting for ${other[0]}` : "Waiting for coding agents";
   if (claude && codex) return "Waiting for Claude or Codex";
   if (claude) return "Waiting for Claude Code";
   if (codex) return "Waiting for Codex";
@@ -110,6 +112,12 @@ export function triggerText(trigger: Trigger): string {
       return "Claude Code finished";
     case "codex":
       return "Codex finished";
+    case "t3-code":
+      return "T3 Code finished";
+    case "grok-build":
+      return "Grok Build finished";
+    case "antigravity":
+      return "Antigravity finished";
     case "quiet":
       return "Files went quiet";
     case "manual":

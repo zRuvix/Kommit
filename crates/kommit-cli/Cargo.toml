@@ -1,6 +1,6 @@
 [package]
 name = "kommit"
-description = "Bots that commit your repositories after Claude Code and Codex sessions"
+description = "Bots that commit your repositories after coding sessions"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

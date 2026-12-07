@@ -1,5 +1,4 @@
-//! `kommit`: manage bots that commit your repositories after Claude Code and
-//! Codex sessions, and the entry point their Stop hooks call.
+//! `kommit`: manage bots that commit your repositories after coding sessions.
 
 use std::io::Read;
 use std::path::PathBuf;
@@ -13,7 +12,7 @@ use kommit_core::config::ConfigFile;
 use kommit_core::events::{self, Event, EventKind, RunStatus, Trigger};
 use kommit_core::git::Repository;
 use kommit_core::run::{self, HookOutcome};
-use kommit_core::{Bot, Home, Registry, hooks};
+use kommit_core::{Bot, Home, Registry, hooks, t3};
 
 #[derive(Parser)]
 #[command(version, about)]
@@ -54,7 +53,9 @@ enum Command {
         #[arg(long, default_value_t = 15, value_name = "SECONDS")]
         interval: u64,
     },
-    /// Called by Claude Code and Codex Stop hooks; reads the event from stdin
+    /// Watch for completed T3 Code turns across enabled bots
+    WatchT3,
+    /// Called by provider Stop hooks; reads the event from stdin
     #[command(hide = true)]
     Hook {
         #[arg(long, value_parser = parse_trigger)]
@@ -95,6 +96,15 @@ enum BotAction {
         /// Run after Codex responses
         #[arg(long, value_parser = BoolishValueParser::new())]
         codex: Option<bool>,
+        /// Run after T3 Code turns (needs `kommit watch-t3` or the app)
+        #[arg(long, visible_alias = "t3-code", value_parser = BoolishValueParser::new())]
+        t3: Option<bool>,
+        /// Run after Grok Build terminal turns
+        #[arg(long, visible_alias = "grok-build", value_parser = BoolishValueParser::new())]
+        grok: Option<bool>,
+        /// Run after Antigravity turns
+        #[arg(long, value_parser = BoolishValueParser::new())]
+        antigravity: Option<bool>,
         /// Run when files go quiet (needs `kommit watch` or the app)
         #[arg(long, value_parser = BoolishValueParser::new())]
         quiet: Option<bool>,
@@ -123,6 +133,9 @@ fn main() -> ExitCode {
         // A Stop hook must never fail or block the agent: report and exit 0.
         if let Err(error) = hook(agent) {
             eprintln!("kommit: {error:#}");
+        }
+        if matches!(agent, Trigger::GrokBuild | Trigger::Antigravity) {
+            println!("{{}}");
         }
         return ExitCode::SUCCESS;
     }
@@ -178,6 +191,7 @@ fn execute(cli: Cli) -> Result<ExitCode> {
                 &mut |event| println!("{}", describe(event)),
             )?;
         }
+        Command::WatchT3 => watch_t3(&home, &config)?,
         Command::Hook { .. } => unreachable!("handled in main"),
         Command::Config { action } => {
             if let Some(ConfigAction::Init) = action {
@@ -250,6 +264,9 @@ fn bot(home: &Home, action: BotAction) -> Result<()> {
             push,
             claude,
             codex,
+            t3,
+            grok,
+            antigravity,
             quiet,
             quiet_secs,
             paused,
@@ -261,10 +278,21 @@ fn bot(home: &Home, action: BotAction) -> Result<()> {
             entry.push = push.unwrap_or(entry.push);
             entry.triggers.claude = claude.unwrap_or(entry.triggers.claude);
             entry.triggers.codex = codex.unwrap_or(entry.triggers.codex);
+            entry.triggers.t3 = t3.unwrap_or(entry.triggers.t3);
+            entry.triggers.grok = grok.unwrap_or(entry.triggers.grok);
+            entry.triggers.antigravity = antigravity.unwrap_or(entry.triggers.antigravity);
             entry.triggers.quiet = quiet.unwrap_or(entry.triggers.quiet);
             entry.quiet_secs = quiet_secs.unwrap_or(entry.quiet_secs).max(5);
             entry.paused = paused.unwrap_or(entry.paused);
             let bot = entry.clone();
+            for (source, changed) in [
+                (Trigger::GrokBuild, grok.is_some()),
+                (Trigger::Antigravity, antigravity.is_some()),
+            ] {
+                if changed {
+                    hooks::sync_external(source, &registry, &exe)?;
+                }
+            }
             registry.save()?;
             sync_hooks(&bot, &exe)?;
             report_codex(hooks::sync_codex(&registry, &exe)?);
@@ -272,6 +300,11 @@ fn bot(home: &Home, action: BotAction) -> Result<()> {
         }
         BotAction::Remove { bot } => {
             let bot = registry.remove(&bot)?;
+            for source in [Trigger::GrokBuild, Trigger::Antigravity] {
+                if bot.triggers.listens_to(source) {
+                    hooks::sync_external(source, &registry, &exe)?;
+                }
+            }
             registry.save()?;
             let removed = hooks::uninstall_claude(&bot.repo).unwrap_or(0);
             println!(
@@ -321,9 +354,12 @@ fn print_bot(home: &Home, bot: &Bot) {
     );
     println!("  Push        {}", on(bot.push));
     println!(
-        "  Triggers    claude {}, codex {}, quiet {} ({}s)",
+        "  Triggers    claude {}, codex {}, t3-code {}, grok-build {}, antigravity {}, quiet {} ({}s)",
         on(bot.triggers.claude),
         on(bot.triggers.codex),
+        on(bot.triggers.t3),
+        on(bot.triggers.grok),
+        on(bot.triggers.antigravity),
         on(bot.triggers.quiet),
         bot.quiet_secs
     );
@@ -347,7 +383,67 @@ fn print_bot(home: &Home, bot: &Bot) {
             "installed (shared by all bots; approve it once in Codex /hooks)"
         }
     );
+    for source in [Trigger::GrokBuild, Trigger::Antigravity] {
+        if bot.triggers.listens_to(source) {
+            println!(
+                "  {} hook  {}",
+                source.label(),
+                if hooks::external_hook_installed(source) {
+                    "installed"
+                } else {
+                    "missing"
+                }
+            );
+        }
+    }
+    if bot.triggers.t3 {
+        println!(
+            "  T3 Code     {}",
+            if t3::cli_path().is_some() {
+                "CLI found. Use the desktop app or kommit watch-t3."
+            } else {
+                "CLI missing."
+            }
+        );
+    }
     println!("  Log         {}", home.events_path(&bot.id).display());
+}
+
+fn watch_t3(home: &Home, config: &ConfigFile) -> Result<()> {
+    t3::cli_path().context("Install the T3 Code host CLI before starting the watcher.")?;
+    let exe = std::env::current_exe()?;
+    let config_path = if config.explicit() {
+        Some(
+            config
+                .path()
+                .to_str()
+                .context("The config path must be UTF-8.")?,
+        )
+    } else {
+        None
+    };
+    let mut watcher = t3::Watcher::default();
+    let mut last_error = None;
+    println!("Watching T3 Code for enabled bots. Press Ctrl+C to stop.");
+    loop {
+        let error = watcher
+            .poll(home, |bot| {
+                let mut args = vec!["run", &bot.id, "--trigger", Trigger::T3Code.name()];
+                if let Some(path) = config_path {
+                    args.extend(["--config", path]);
+                }
+                run::spawn_background(&exe, &args)
+            })
+            .err()
+            .map(|error| format!("{error:#}"));
+        if error != last_error {
+            if let Some(error) = &error {
+                eprintln!("kommit: {error}");
+            }
+            last_error = error;
+        }
+        std::thread::sleep(t3::INTERVAL);
+    }
 }
 
 fn hook(agent: Trigger) -> Result<()> {

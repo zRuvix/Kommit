@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 
+use crate::events::Trigger;
 use crate::git::Repository;
 use crate::time::now_ms;
 
@@ -112,7 +113,9 @@ impl Avatar {
 
 impl Bot {
     pub fn avatar(&self) -> Avatar {
-        self.avatar.clone().unwrap_or_else(|| Avatar::for_id(&self.id))
+        self.avatar
+            .clone()
+            .unwrap_or_else(|| Avatar::for_id(&self.id))
     }
 }
 
@@ -125,6 +128,12 @@ pub struct Triggers {
     /// A Codex response finished in the repository.
     #[serde(default = "yes")]
     pub codex: bool,
+    #[serde(default)]
+    pub t3: bool,
+    #[serde(default)]
+    pub grok: bool,
+    #[serde(default)]
+    pub antigravity: bool,
     /// Files stopped changing for `quiet_secs` (needs the app or `kommit watch` running).
     #[serde(default)]
     pub quiet: bool,
@@ -135,7 +144,24 @@ impl Default for Triggers {
         Self {
             claude: true,
             codex: true,
+            t3: false,
+            grok: false,
+            antigravity: false,
             quiet: false,
+        }
+    }
+}
+
+impl Triggers {
+    pub fn listens_to(self, trigger: Trigger) -> bool {
+        match trigger {
+            Trigger::Claude => self.claude,
+            Trigger::Codex => self.codex,
+            Trigger::T3Code => self.t3,
+            Trigger::GrokBuild => self.grok,
+            Trigger::Antigravity => self.antigravity,
+            Trigger::Quiet => self.quiet,
+            Trigger::Manual => true,
         }
     }
 }

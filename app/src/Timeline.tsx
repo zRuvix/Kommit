@@ -101,7 +101,7 @@ function AgentMessage({ text, trigger }: { text: string; trigger: Run["trigger"]
   const long = text.length > 280;
   return (
     <figure className="agent">
-      <figcaption>{trigger === "codex" ? "Codex said" : "Claude said"}</figcaption>
+      <figcaption>{trigger === "manual" || trigger === "quiet" ? "Agent response" : triggerText(trigger).replace(/ finished$/, " said")}</figcaption>
       <blockquote className={long && !open ? "clamped" : undefined}>{text}</blockquote>
       {long && (
         <button className="link" onClick={() => setOpen((value) => !value)}>
