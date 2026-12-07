@@ -3,6 +3,7 @@ import { BlobAvatar } from "blob-avatar";
 import { Plus, Refresh, SidebarLeft } from "reicon-react";
 import type { Bot } from "./api";
 import { moodOf, seedOf } from "./mood";
+import logo from "../src-tauri/icon.svg";
 
 type Props = {
   bots: Bot[];
@@ -25,6 +26,7 @@ export function Sidebar({ bots, selected, now, collapsed, wave, refreshing, onSe
           <SidebarLeft weight="Filled" size={20} className={collapsed ? "flip" : undefined} />
         </button>
         <span className="wordmark" data-tauri-drag-region>
+          <img src={logo} alt="" width={32} height={32} draggable={false} data-tauri-drag-region />
           kommit
         </span>
       </div>

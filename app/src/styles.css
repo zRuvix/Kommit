@@ -109,6 +109,9 @@ code {
 }
 
 .wordmark {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
   font-family: var(--display);
   font-variation-settings: var(--soft);
   font-weight: 650;

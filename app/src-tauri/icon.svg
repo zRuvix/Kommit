@@ -1,6 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <path fill="#7FD8BE" d="M256 40c96 0 196 58 208 170 13 120-62 262-208 262S35 354 48 222C60 104 160 40 256 40z"/>
-  <ellipse cx="200" cy="246" rx="26" ry="34" fill="#1C2430"/>
-  <ellipse cx="312" cy="246" rx="26" ry="34" fill="#1C2430"/>
-  <path d="M206 330c28 26 72 26 100 0" fill="none" stroke="#1C2430" stroke-width="20" stroke-linecap="round"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 1000" role="img" aria-labelledby="title">
+  <title id="title">Folded ribbon K monogram</title>
+  <rect width="1000" height="1000" fill="#000000"/>
+  <g fill="#ffffff">
+    <path d="M 270 226 L 396 163 L 396 426 C 396 467 410 494 443 523 L 677 723 C 702 744 718 769 721 806 L 580 806 C 577 789 569 775 554 762 L 426 652 C 413 641 404 630 396 614 L 396 806 L 270 806 Z"/>
+    <path d="M 422 341 L 567 211 C 584 196 605 188 628 188 L 767 188 L 488 447 C 465 469 457 491 465 516 C 435 491 422 465 422 427 Z"/>
+  </g>
 </svg>
