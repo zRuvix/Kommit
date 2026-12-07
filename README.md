@@ -1,101 +1,81 @@
 # Kommit
 
-Kommit runs bots that commit your work for you. A bot watches one repository. When Claude Code or Codex finishes a response there, the bot reads the changes and the agent's final answer, groups the changes into logical commits in your repository's style, and pushes if you switched that on. Every step goes into the bot's activity log.
+<img src="app/src-tauri/icon.svg" width="88" height="88" alt="Kommit's folded-ribbon K logo">
 
-Kommit runs Git locally and uses a hosted model through an OpenAI-compatible API to read diffs and write commit messages.
+Kommit turns the changes from a coding session into Git commits. Add a bot to a repository and choose when it should run. The bot inspects the changes, groups related edits, and writes commit messages using your configured model. Review the activity in the desktop app or from the CLI.
 
-## Install
+[Quick start](#quick-start) · [Desktop app](#desktop-app) · [Coding agents](#coding-agents) · [Contributing](CONTRIBUTING.md) · [MIT License](LICENSE)
 
-Install Rust and Git, then build Kommit from this folder:
+![Kommit desktop activity showing recent runs and repository bots](docs/images/desktop.png)
 
-```powershell
-cargo install --path crates/kommit-cli
+## Quick start
+
+1. Install Git and a recent stable Rust toolchain. Run these commands from the Kommit repository root.
+
+   ```sh
+   cargo install --locked --path crates/kommit-cli
+   kommit config init
+   ```
+
+2. Edit `~/.kommit/config.toml` and set `model` to an ID from an OpenAI-compatible provider that supports tool calling. Set `base_url` to the provider's API base and provide the API key through `KOMMIT_API_KEY` or the local config file. Run `kommit config` to check which settings are in use. The [example config](config.example.toml) lists the available fields.
+
+3. In a Git repository you want to manage, add a bot, commit the pending changes, and review its log.
+
+   ```sh
+   kommit bot add --name my-project
+   kommit run my-project
+   kommit logs my-project
+   ```
+
+   Adding a bot sets up Claude Code and Codex hooks. Pushing starts off. To enable it later, run `kommit bot set my-project --push true`.
+
+## Desktop app
+
+After installing the CLI, launch the native Rune app from the Kommit repository root.
+
+```sh
+cargo run --locked -p kommit-desktop
 ```
 
-## Connect a model provider
+- Choose **New bot** to add a repository.
+- Open **Activity** to search run history, read errors, and view staged or working-tree diffs.
+- Open **Settings** to run a bot manually, pause automation, enable coding agents, change its blob avatar, or set reduced motion and tray behavior.
 
-Create a starter file with `kommit config init`, then edit `~/.kommit/config.toml`:
+Press **Ctrl+N** to add a bot, **Ctrl+F** to search activity, or **Ctrl+,** to open Settings. On macOS, use **Command** in place of **Ctrl**. For a release build, run `cargo build --locked --release -p kommit-desktop`.
 
-```toml
-model = "your-provider-model-id"
-base_url = "https://api.openai.com/v1"
-api_key = "your-provider-api-key"
-```
+## Coding agents
 
-The model must support tool calling. `KOMMIT_MODEL`, `KOMMIT_BASE_URL`, and `KOMMIT_API_KEY` override the file. A key in TOML is stored as plain text. Run `kommit config` to check the settings.
+Configure triggers for each bot in **Settings → Coding agents** or with `kommit bot set`. Claude Code and Codex are enabled for new bots. T3 Code, Grok Build, and Antigravity are opt-in.
 
-## Add a bot
+| Agent | Setup |
+| --- | --- |
+| Claude Code | Kommit writes a repository-local Stop hook in `.claude/settings.local.json`. |
+| Codex | Kommit writes a shared Stop hook in `~/.codex/hooks.json`. Open `/hooks` in Codex to review and trust it. |
+| T3 Code | Enable `--t3 true` and register the checkout with the local T3 Code host. Keep the desktop app or `kommit watch-t3` running. Register linked worktrees individually. [T3 Code host CLI](https://t3.codes/docs/outside-agents) |
+| Grok Build terminal | Enable `--grok true` to install the shared hook at `~/.grok/hooks/kommit.json`. [Terminal hooks](https://docs.grok.com/build/features/hooks) |
+| Grok Build Agents Window | Enable `--grok true` and add a Stop command hook for `kommit hook --agent grok-build` in the workspace's `.cursor/hooks.json`. Use the full path to `kommit` if the app needs it. [Agents Window hooks](https://docs.grok.com/build/agents-window/hooks) |
+| Antigravity | Enable `--antigravity true` to install the shared hook at `~/.gemini/config/hooks.json`. Kommit runs after a successful stop once background work finishes. [Antigravity hooks](https://antigravity.google/docs/hooks/) |
 
-In the repository you want committed:
+## CLI reference
 
-```powershell
-kommit bot add --push
-```
-
-This registers a bot named after the folder and adds a Claude Code `Stop` hook to the repository's `.claude/settings.local.json`, which is personal and kept out of Git. Leave out `--push` to commit without pushing.
-
-Each time Claude Code finishes a response, the hook returns at once and the bot runs in the background, with no window:
-
-1. If nothing changed, it does nothing, so idle responses cost no model call.
-2. It reads the status and diffs, commits the changes in logical groups, and uses your last prompt and the agent's final answer to explain why.
-3. If push is on, Kommit pushes the checked-out branch.
-
-Codex gets one shared hook in `~/.codex/hooks.json` for all your bots, added the first time a bot listens to Codex. Codex runs a new hook only after you approve it once: open Codex, type `/hooks`, and trust the Kommit Stop hook.
-
-## The desktop app
-
-The app in `app/` shows your bots in a sidebar, each as an animated blob whose face shows how it's doing: thinking while it commits, happy after a commit, worried after a failure, asleep when paused. Pick a bot to see its switches and a live timeline of its runs: what triggered each run, the agent's final answer, the commits, and the push. Click a bot's blob to change its shape and color.
-
-The app also runs bots set to commit when files go quiet. Closing the window keeps it running in the tray; quit from the tray icon.
-
-Install Node.js, then run it from `app/`:
-
-```powershell
-npm install
-npx tauri dev
-```
-
-`npx tauri build` makes an installer. The app needs the `kommit` command installed, because the hooks it writes call it.
-
-## Manage bots
+Use a bot's name or ID in CLI commands.
 
 | Command | What it does |
 | --- | --- |
-| `kommit bot list` | List bots |
-| `kommit bot show <bot>` | Show a bot's settings, hook, and log file |
-| `kommit bot set <bot> --push on` | Change settings: `--push`, `--claude`, `--codex`, `--quiet`, `--quiet-secs`, `--paused`, `--name` |
-| `kommit bot remove <bot>` | Remove the bot and its hook (its log stays) |
-| `kommit run <bot>` | Run the bot now and print each step |
-| `kommit logs <bot>` | Show recent activity |
-| `kommit watch <bot>` | Commit whenever the files have been quiet for the bot's quiet period (default 2 minutes) |
+| `kommit bot list` | List registered bots. |
+| `kommit bot show my-project` | Show a bot's settings, hooks, and log path. |
+| `kommit bot set my-project --paused true` | Pause automation for one bot. See `kommit bot set --help` for other settings. |
+| `kommit bot remove my-project` | Remove the bot and its hooks. Its activity log stays on disk. |
+| `kommit watch my-project` | Commit after the working tree has been quiet for the bot's configured interval. The default quiet period is two minutes. |
 
-A bot is named by its id or its name.
+## Git and model access
 
-## Where Kommit keeps things
+Kommit runs Git on your machine. The configured model provider receives Git context, requested diffs, and the last prompt and agent reply when the integration supplies them. Bot settings are stored in `~/.kommit/bots.json`, and each bot's activity log is in `~/.kommit/bots/<id>/events.jsonl`. Set `KOMMIT_HOME` to use a different location.
 
-| Path | Contents |
-| --- | --- |
-| `~/.kommit/config.toml` | Model provider settings |
-| `~/.kommit/bots.json` | The bot list and each bot's settings |
-| `~/.kommit/bots/<id>/events.jsonl` | The bot's activity, one JSON event per line |
+A bot can inspect, stage, unstage, and commit changes. When push is enabled, Kommit pushes the checked-out branch after it commits. It skips runs on a detached HEAD or during a merge or rebase and blocks commits of known secret file patterns such as `.env` and private keys.
 
-Set `KOMMIT_HOME` to use a different folder.
+## Contributing
 
-Each event has `at` (UTC time), `ms`, `run` (groups one run's events), and `type`: `run_started` (with `trigger`, `branch`, and the agent's `request` and `agent_message`), `tool`, `tool_failed`, `commit`, `push`, `report`, `skipped`, or `run_finished` (with `status`: `committed`, `nothing`, or `failed`).
+The Rust engine is in [`crates/kommit-core`](crates/kommit-core), the CLI is in [`crates/kommit-cli`](crates/kommit-cli), and the current desktop app is in [`app/src-rune`](app/src-rune). The [contribution guide](CONTRIBUTING.md) covers setup, tests, and desktop snapshots.
 
-## Guardrails
-
-- A bot can only inspect, stage, unstage, and commit. Kommit itself pushes afterwards, and only the checked-out branch. Bots cannot switch branches, stash, pull, force anything, or rewrite history.
-- A run is skipped during a merge, rebase, or similar operation, or on a detached HEAD.
-- Kommit refuses to commit files that look like secrets, such as `.env`, private keys, `.npmrc`, and `credentials.json`. Example and template files like `.env.example` are allowed.
-- A lock keeps two runs of one bot from overlapping. Edits made during a run get a follow-up pass.
-- A failed commit or push marks the run as failed, and `kommit run` exits with an error. A failed push is not retried. Git runs without prompts, so a push that needs credentials fails instead of hanging.
-- Your last prompt, the agent's final answer, and the diffs are sent to your configured model provider.
-
-## Source layout
-
-| Crate | Responsibility |
-| --- | --- |
-| `crates/kommit-core` | The bot engine: bot list, runs, event log, hooks, Git operations, and the model client |
-| `crates/kommit-cli` | The `kommit` command |
-| `app/` | The desktop app: React and Vite in `src/`, the Tauri shell in `src-tauri/` |
+Kommit is available under the [MIT License](LICENSE).
