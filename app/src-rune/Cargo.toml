@@ -1,0 +1,18 @@
+[package]
+name = "kommit-desktop"
+description = "Kommit's native desktop app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[build-dependencies]
+embed-resource = "3"
+ico = "0.6"
+resvg = { version = "0.50", default-features = false }
+
+[dependencies]
+anyhow.workspace = true
+kommit-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+rune = { git = "https://github.com/anomalyco/rune", rev = "a6a4541d86e201d9aa9aeb4a46f4f377f2526078", default-features = false, features = ["accessibility", "embedded-fonts", "metal-backend", "native-file-dialog", "wayland-csd-title", "x11"] }

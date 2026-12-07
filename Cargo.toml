@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/kommit-core", "crates/kommit-cli", "app/src-tauri"]
+members = ["crates/kommit-core", "crates/kommit-cli", "app/src-rune", "app/src-tauri"]
 
 [workspace.package]
 version = "0.2.0"
@@ -12,3 +12,15 @@ anyhow = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 kommit-core = { path = "crates/kommit-core" }
+
+# Rune and its patched renderer, windowing, text, and accessibility crates share one revision.
+[patch.crates-io]
+wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "a6a4541d86e201d9aa9aeb4a46f4f377f2526078" }
+naga = { git = "https://github.com/anomalyco/rune", rev = "a6a4541d86e201d9aa9aeb4a46f4f377f2526078" }
+winit = { git = "https://github.com/anomalyco/rune", rev = "a6a4541d86e201d9aa9aeb4a46f4f377f2526078" }
+sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "a6a4541d86e201d9aa9aeb4a46f4f377f2526078" }
+parley_engine = { git = "https://github.com/anomalyco/rune", rev = "a6a4541d86e201d9aa9aeb4a46f4f377f2526078" }
+accesskit_windows = { git = "https://github.com/anomalyco/rune", rev = "a6a4541d86e201d9aa9aeb4a46f4f377f2526078" }
+accesskit_macos = { git = "https://github.com/anomalyco/rune", rev = "a6a4541d86e201d9aa9aeb4a46f4f377f2526078" }
+accesskit_atspi_common = { git = "https://github.com/anomalyco/rune", rev = "a6a4541d86e201d9aa9aeb4a46f4f377f2526078" }
+accesskit_unix = { git = "https://github.com/anomalyco/rune", rev = "a6a4541d86e201d9aa9aeb4a46f4f377f2526078" }
