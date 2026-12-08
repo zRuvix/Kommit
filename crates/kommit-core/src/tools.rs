@@ -1,4 +1,6 @@
-//! The Git tools a bot's model may call: inspect, stage, and commit.
+//! The Git tools a bot's model may call: inspect, stage, and commit, plus an
+//! opt-in tool that adds a CHANGELOG.md entry. Document writing gets only the
+//! read-only tools.
 //!
 //! Nothing here discards work, switches branches, or reaches the network:
 //! pushing is done by the run itself after the model has committed.
@@ -28,6 +30,16 @@ pub struct FunctionDefinition {
 
 pub struct BotTools<'a> {
     repo: &'a Repository,
+    tools: Vec<Tool>,
+}
+
+/// Which tools a model gets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Access {
+    /// Inspect, stage, and commit; with `changelog`, also add CHANGELOG.md entries.
+    Commit { changelog: bool },
+    /// Inspect only.
+    ReadOnly,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -38,44 +50,61 @@ enum Tool {
     Diff,
     ShowCommit,
     ReadFile,
+    ListFiles,
     Remotes,
     Stage,
     Unstage,
     Commit,
+    Changelog,
 }
 
-const TOOLS: [Tool; 10] = [
+const READ_TOOLS: [Tool; 8] = [
     Tool::Status,
     Tool::Log,
     Tool::Branches,
     Tool::Diff,
     Tool::ShowCommit,
     Tool::ReadFile,
+    Tool::ListFiles,
     Tool::Remotes,
-    Tool::Stage,
-    Tool::Unstage,
-    Tool::Commit,
 ];
 
+const WRITE_TOOLS: [Tool; 3] = [Tool::Stage, Tool::Unstage, Tool::Commit];
+
 impl<'a> BotTools<'a> {
+    /// The commit tools, without changelog entries.
+    #[cfg(test)]
     pub fn new(repo: &'a Repository) -> Self {
-        Self { repo }
+        Self::with(repo, Access::Commit { changelog: false })
+    }
+
+    pub fn with(repo: &'a Repository, access: Access) -> Self {
+        let mut tools = READ_TOOLS.to_vec();
+        if let Access::Commit { changelog } = access {
+            tools.extend(WRITE_TOOLS);
+            if changelog {
+                tools.push(Tool::Changelog);
+            }
+        }
+        Self { repo, tools }
     }
 
     pub fn definitions(&self) -> Vec<ToolDefinition> {
-        TOOLS.into_iter().map(Tool::definition).collect()
+        self.tools.iter().copied().map(Tool::definition).collect()
     }
 
     pub fn run(&self, name: &str, arguments: &str) -> Result<String> {
-        let tool = TOOLS
-            .into_iter()
+        let tool = self
+            .tools
+            .iter()
+            .copied()
             .find(|tool| tool.name() == name)
             .with_context(|| {
                 format!(
                     "Unknown tool {name}. Available tools: {}.",
-                    TOOLS
-                        .into_iter()
-                        .map(Tool::name)
+                    self.tools
+                        .iter()
+                        .map(|tool| tool.name())
                         .collect::<Vec<_>>()
                         .join(", ")
                 )
@@ -111,6 +140,10 @@ impl<'a> BotTools<'a> {
                 let args: PathArgs = parse(name, arguments)?;
                 repo.read_file(&args.path, OUTPUT_LIMIT)
             }
+            Tool::ListFiles => {
+                let args: ListArgs = parse(name, arguments)?;
+                repo.list_files(args.path.as_deref(), OUTPUT_LIMIT)
+            }
             Tool::Remotes => {
                 parse::<EmptyArgs>(name, arguments)?;
                 repo.remotes()
@@ -127,6 +160,10 @@ impl<'a> BotTools<'a> {
                 let args: CommitArgs = parse(name, arguments)?;
                 repo.commit_staged(&args.subject, args.body.as_deref())
             }
+            Tool::Changelog => {
+                let args: ChangelogArgs = parse(name, arguments)?;
+                crate::changelog::record(repo, &args.section, &args.entry)
+            }
         }
     }
 }
@@ -140,10 +177,12 @@ impl Tool {
             Self::Diff => "git_diff",
             Self::ShowCommit => "git_show_commit",
             Self::ReadFile => "read_file",
+            Self::ListFiles => "list_files",
             Self::Remotes => "git_remotes",
             Self::Stage => "git_stage",
             Self::Unstage => "git_unstage",
             Self::Commit => "git_commit",
+            Self::Changelog => "changelog_add",
         }
     }
 
@@ -191,6 +230,11 @@ impl Tool {
                 json!({"path": {"type": "string", "description": "Path relative to the repository root."}}),
                 &["path"],
             ),
+            Self::ListFiles => (
+                "List files in the working tree that Git tracks or would track (ignored files are left out), optionally under one folder.",
+                json!({"path": {"type": "string", "description": "Optional folder relative to the repository root."}}),
+                &[],
+            ),
             Self::Remotes => (
                 "List the repository's remotes and their URLs.",
                 json!({}),
@@ -213,6 +257,14 @@ impl Tool {
                     "body": {"type": "string", "description": "Optional body explaining why the change was made."}
                 }),
                 &["subject"],
+            ),
+            Self::Changelog => (
+                "Add one entry under [Unreleased] in CHANGELOG.md (created if missing) and stage the file, so it lands in the next git_commit. Call it after staging a user-facing change and before committing it.",
+                json!({
+                    "section": {"type": "string", "enum": crate::changelog::SECTIONS},
+                    "entry": {"type": "string", "description": "One short line for users, such as 'Export reports as CSV.'"}
+                }),
+                &["section", "entry"],
             ),
         };
         ToolDefinition {
@@ -276,6 +328,19 @@ struct PathArgs {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct ListArgs {
+    path: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ChangelogArgs {
+    section: String,
+    entry: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct PathsArgs {
     #[serde(default)]
     paths: Vec<String>,
@@ -292,7 +357,7 @@ struct CommitArgs {
 
 #[cfg(test)]
 mod tests {
-    use super::BotTools;
+    use super::{Access, BotTools};
     use crate::git::Repository;
     use crate::testing::TempRepo;
 
@@ -321,5 +386,44 @@ mod tests {
             assert!(!names.contains(&gone), "{gone} offered");
             assert!(tools.run(gone, "{}").is_err());
         }
+        assert!(!names.contains(&"changelog_add"), "changelog is opt-in");
+    }
+
+    #[test]
+    fn read_only_tools_cannot_change_the_repository() {
+        let fixture = TempRepo::new();
+        fixture.write("a.txt", "a\n");
+        let repo = Repository::discover(fixture.root()).unwrap();
+        let tools = BotTools::with(&repo, Access::ReadOnly);
+        let names = names(&tools);
+        assert!(names.contains(&"list_files") && names.contains(&"read_file"));
+        for gone in ["git_stage", "git_unstage", "git_commit", "changelog_add"] {
+            assert!(!names.contains(&gone), "{gone} offered");
+        }
+        assert!(tools.run("list_files", "{}").unwrap().contains("a.txt"));
+    }
+
+    #[test]
+    fn changelog_tool_stages_an_entry() {
+        let fixture = TempRepo::new();
+        let repo = Repository::discover(fixture.root()).unwrap();
+        let tools = BotTools::with(&repo, Access::Commit { changelog: true });
+        assert!(names(&tools).contains(&"changelog_add"));
+        tools
+            .run(
+                "changelog_add",
+                r#"{"section":"Added","entry":"Search by tag."}"#,
+            )
+            .unwrap();
+        assert!(
+            fixture
+                .git(&["diff", "--cached", "--name-only"])
+                .contains("CHANGELOG.md")
+        );
+        assert!(
+            tools
+                .run("changelog_add", r#"{"section":"Misc","entry":"x"}"#)
+                .is_err()
+        );
     }
 }

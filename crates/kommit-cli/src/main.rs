@@ -9,6 +9,7 @@ use anyhow::{Context, Result};
 use clap::builder::BoolishValueParser;
 use clap::{Parser, Subcommand};
 use kommit_core::config::ConfigFile;
+use kommit_core::docs::{self, DocKind};
 use kommit_core::events::{self, Event, EventKind, RunStatus, Trigger};
 use kommit_core::git::Repository;
 use kommit_core::run::{self, HookOutcome};
@@ -55,6 +56,27 @@ enum Command {
     },
     /// Watch for completed T3 Code turns across enabled bots
     WatchT3,
+    /// Write project documents such as README.md, CONTRIBUTING.md, and CHANGELOG.md
+    #[command(
+        after_help = "Documents: readme, contributing, changelog, code-of-conduct, security, pr-template, or all.\nThe model reads the repository and writes each file; --template writes a starter without it."
+    )]
+    Docs {
+        /// Documents to write
+        #[arg(required = true, value_name = "DOC")]
+        docs: Vec<String>,
+        /// Repository folder (default: the current folder)
+        #[arg(long)]
+        dir: Option<PathBuf>,
+        /// Write a starter template instead of asking the model
+        #[arg(long)]
+        template: bool,
+        /// Replace documents that already exist (the model revises the current text)
+        #[arg(long)]
+        force: bool,
+        /// Print the documents instead of writing them
+        #[arg(long)]
+        print: bool,
+    },
     /// Called by provider Stop hooks; reads the event from stdin
     #[command(hide = true)]
     Hook {
@@ -78,6 +100,9 @@ enum BotAction {
         /// Push after committing
         #[arg(long)]
         push: bool,
+        /// Add a CHANGELOG.md entry with each user-facing commit
+        #[arg(long)]
+        changelog: bool,
     },
     /// List bots
     List,
@@ -90,6 +115,9 @@ enum BotAction {
         name: Option<String>,
         #[arg(long, value_parser = BoolishValueParser::new())]
         push: Option<bool>,
+        /// Add a CHANGELOG.md entry with each user-facing commit
+        #[arg(long, value_parser = BoolishValueParser::new())]
+        changelog: Option<bool>,
         /// Run after Claude Code responses
         #[arg(long, value_parser = BoolishValueParser::new())]
         claude: Option<bool>,
@@ -192,6 +220,13 @@ fn execute(cli: Cli) -> Result<ExitCode> {
             )?;
         }
         Command::WatchT3 => watch_t3(&home, &config)?,
+        Command::Docs {
+            docs,
+            dir,
+            template,
+            force,
+            print,
+        } => return write_docs(&config, dir, &docs, template, force, print),
         Command::Hook { .. } => unreachable!("handled in main"),
         Command::Config { action } => {
             if let Some(ConfigAction::Init) = action {
@@ -218,10 +253,16 @@ fn bot(home: &Home, action: BotAction) -> Result<()> {
     let exe = std::env::current_exe()?;
     let mut registry = Registry::load(home)?;
     match action {
-        BotAction::Add { dir, name, push } => {
+        BotAction::Add {
+            dir,
+            name,
+            push,
+            changelog,
+        } => {
             let dir = dir.map_or_else(std::env::current_dir, Ok)?;
             let mut bot = registry.add(&dir, name.as_deref())?;
             bot.push = push;
+            bot.changelog = changelog;
             *registry.find_mut(&bot.id)? = bot.clone();
             registry.save()?;
             let settings = sync_hooks(&bot, &exe)?;
@@ -232,8 +273,13 @@ fn bot(home: &Home, action: BotAction) -> Result<()> {
                 bot.repo.display()
             );
             println!(
-                "It commits{} after each Claude Code and Codex response.",
-                if bot.push { " and pushes" } else { "" }
+                "It commits{} after each Claude Code and Codex response{}.",
+                if bot.push { " and pushes" } else { "" },
+                if bot.changelog {
+                    ", adding CHANGELOG.md entries"
+                } else {
+                    ""
+                }
             );
             if let Some(settings) = settings {
                 println!("Claude Code hook written to {}", settings.display());
@@ -262,6 +308,7 @@ fn bot(home: &Home, action: BotAction) -> Result<()> {
             bot,
             name,
             push,
+            changelog,
             claude,
             codex,
             t3,
@@ -276,6 +323,7 @@ fn bot(home: &Home, action: BotAction) -> Result<()> {
                 entry.name = name;
             }
             entry.push = push.unwrap_or(entry.push);
+            entry.changelog = changelog.unwrap_or(entry.changelog);
             entry.triggers.claude = claude.unwrap_or(entry.triggers.claude);
             entry.triggers.codex = codex.unwrap_or(entry.triggers.codex);
             entry.triggers.t3 = t3.unwrap_or(entry.triggers.t3);
@@ -354,6 +402,14 @@ fn print_bot(home: &Home, bot: &Bot) {
     );
     println!("  Push        {}", on(bot.push));
     println!(
+        "  Changelog   {}",
+        if bot.changelog {
+            "on (adds CHANGELOG.md entries to user-facing commits)"
+        } else {
+            "off"
+        }
+    );
+    println!(
         "  Triggers    claude {}, codex {}, t3-code {}, grok-build {}, antigravity {}, quiet {} ({}s)",
         on(bot.triggers.claude),
         on(bot.triggers.codex),
@@ -407,6 +463,70 @@ fn print_bot(home: &Home, bot: &Bot) {
         );
     }
     println!("  Log         {}", home.events_path(&bot.id).display());
+}
+
+/// `kommit docs`: writes each requested document, carrying on past failures.
+fn write_docs(
+    config: &ConfigFile,
+    dir: Option<PathBuf>,
+    names: &[String],
+    template: bool,
+    force: bool,
+    print: bool,
+) -> Result<ExitCode> {
+    let mut kinds = Vec::new();
+    for name in names {
+        let wanted = if name.eq_ignore_ascii_case("all") {
+            DocKind::ALL.to_vec()
+        } else {
+            vec![DocKind::parse(name)?]
+        };
+        for kind in wanted {
+            if !kinds.contains(&kind) {
+                kinds.push(kind);
+            }
+        }
+    }
+    let dir = dir.map_or_else(std::env::current_dir, Ok)?;
+    let repo = Repository::discover(&dir)
+        .with_context(|| format!("{} is not inside a Git repository.", dir.display()))?;
+    let mut failed = false;
+    for kind in kinds {
+        let path = kind.path();
+        if !print && !force && repo.root().join(path).exists() {
+            println!("Skipped {path}: it already exists. Pass --force to rewrite it.");
+            continue;
+        }
+        let text = if template {
+            Ok(docs::template(&repo, kind))
+        } else {
+            println!("Writing {path}...");
+            docs::write(config, &repo, kind, &mut |name, summary| {
+                println!("  > {name}  {summary}");
+            })
+        };
+        let outcome = text.and_then(|text| {
+            if print {
+                println!("{}", text.trim_end());
+                Ok(None)
+            } else {
+                docs::save(&repo, kind, &text, force).map(Some)
+            }
+        });
+        match outcome {
+            Ok(Some(saved)) => println!("Wrote {}", saved.display()),
+            Ok(None) => {}
+            Err(error) => {
+                eprintln!("kommit: {path}: {error:#}");
+                failed = true;
+            }
+        }
+    }
+    Ok(if failed {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    })
 }
 
 fn watch_t3(home: &Home, config: &ConfigFile) -> Result<()> {

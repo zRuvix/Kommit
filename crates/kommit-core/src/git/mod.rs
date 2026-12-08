@@ -81,6 +81,28 @@ impl Repository {
         run(&self.root, &args, limit)
     }
 
+    /// Tracked and untracked, not ignored, files, optionally under one folder.
+    pub fn list_files(&self, path: Option<&str>, limit: usize) -> Result<String> {
+        let mut args = vec![
+            "--literal-pathspecs",
+            "ls-files",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+            "--deduplicate",
+            "--",
+        ];
+        if let Some(path) = path.map(str::trim).filter(|path| !path.is_empty()) {
+            args.push(relative_path(path)?);
+        }
+        let files = run(&self.root, &args, limit)?;
+        Ok(if files.trim().is_empty() {
+            "No files.".into()
+        } else {
+            files
+        })
+    }
+
     pub fn log(&self, limit: usize, output_limit: usize) -> Result<String> {
         if self.resolve_commit("HEAD")?.is_none() {
             return Ok("No commits on the current branch yet.".into());

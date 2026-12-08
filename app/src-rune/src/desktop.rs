@@ -79,6 +79,7 @@ pub(crate) struct Changes {
 pub(crate) enum Edit {
     Name(String),
     Push,
+    Changelog,
     Claude,
     Codex,
     T3Code,
@@ -373,6 +374,7 @@ impl Worker {
                 bot.name = name.to_owned();
             }
             Edit::Push => bot.push = !bot.push,
+            Edit::Changelog => bot.changelog = !bot.changelog,
             Edit::Claude => bot.triggers.claude = !bot.triggers.claude,
             Edit::Codex => bot.triggers.codex = !bot.triggers.codex,
             Edit::T3Code => bot.triggers.t3 = !bot.triggers.t3,

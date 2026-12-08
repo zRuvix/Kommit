@@ -41,6 +41,6 @@ The other sample scenes include `bots`, `agents`, `appearance`, and `changes`. T
 
 ## Open a pull request
 
-Describe the user-visible change and which checks you ran. Include before-and-after screenshots for visual changes. For behavior changes, cover the normal entry point and add a regression test when existing tests miss it.
+Describe the user-visible change and which checks you ran, and add a line under `## [Unreleased]` in [CHANGELOG.md](CHANGELOG.md). Include before-and-after screenshots for visual changes. For behavior changes, cover the normal entry point and add a regression test when existing tests miss it.
 
 Kommit is distributed under the [MIT License](LICENSE).

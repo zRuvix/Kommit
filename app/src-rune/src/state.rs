@@ -336,6 +336,7 @@ pub(crate) fn sample() -> State {
             triggers: Default::default(),
             quiet_secs: 120,
             paused,
+            changelog: index == 0,
             created_ms: 0,
             avatar: Some(crate::avatar::new_look(index)),
         },
