@@ -174,6 +174,17 @@ fn automation(s: &State, view: &BotView) -> El {
         )
         .child(
             toggle(
+                "bot-changelog",
+                "Write changelog entries",
+                "Add a CHANGELOG.md line to each user-facing commit.",
+                b.changelog,
+                true,
+                |s| s.edit(Edit::Changelog),
+            )
+            .min_h(58.0),
+        )
+        .child(
+            toggle(
                 "bot-quiet",
                 "When files go quiet",
                 "Watch for settled edits while Kommit is running.",

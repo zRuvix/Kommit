@@ -74,6 +74,9 @@ pub struct Bot {
     /// A paused bot ignores every trigger.
     #[serde(default)]
     pub paused: bool,
+    /// Add a CHANGELOG.md entry with each user-facing commit.
+    #[serde(default)]
+    pub changelog: bool,
     #[serde(default)]
     pub created_ms: u64,
     /// How the bot looks in the app. Older bot lists get one picked from the id.
@@ -247,6 +250,7 @@ impl Registry {
             triggers: Triggers::default(),
             quiet_secs: default_quiet(),
             paused: false,
+            changelog: false,
             created_ms: now_ms(),
             avatar: None,
         };

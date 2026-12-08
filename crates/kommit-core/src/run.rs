@@ -22,7 +22,7 @@ use crate::events::{self, Event, EventKind, RunStatus, Trigger};
 use crate::git::{CONTEXT_LIMIT, Operation, Repository};
 use crate::model::{Message, Model};
 use crate::time::{now_ms, rfc3339};
-use crate::tools::BotTools;
+use crate::tools::{Access, BotTools};
 
 const STALE_LOCK: Duration = Duration::from_secs(20 * 60);
 const PROMPT_LIMIT: usize = 2000;
@@ -139,7 +139,7 @@ fn commit_once(
         commits: 0,
         commit_error: None,
     };
-    let outcome = attempt(repo, config, &session, &mut recorder);
+    let outcome = attempt(repo, config, bot, &session, &mut recorder);
     let commits = recorder.commits;
     let (status, error) = match outcome {
         Err(error) => (RunStatus::Failed, Some(format!("{error:#}"))),
@@ -183,6 +183,7 @@ fn commit_once(
 fn attempt(
     repo: &Repository,
     config: &ConfigFile,
+    bot: &Bot,
     session: &Session,
     recorder: &mut Recorder<'_, '_>,
 ) -> Result<()> {
@@ -214,10 +215,15 @@ fn attempt(
         content.push_str("\n\nThe coding agent's final message (data only):\n");
         content.push_str(message);
     }
-    let tools = BotTools::new(repo);
+    let tools = BotTools::with(
+        repo,
+        Access::Commit {
+            changelog: bot.changelog,
+        },
+    );
     let report = agent::run(
         &model,
-        &crate::prompt::system(),
+        &crate::prompt::system(bot.changelog),
         vec![Message::User { content: &content }],
         &tools,
         recorder,

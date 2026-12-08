@@ -38,6 +38,21 @@ const TASK: &str = concat!(
     "one line listing anything you left uncommitted and why."
 );
 
-pub fn system() -> String {
-    format!("{IDENTITY}\n\n{GIT_FACTS}\n\n{TASK}")
+const CHANGELOG: &str = concat!(
+    "This repository keeps a changelog. For each commit that changes what users of the ",
+    "project see or rely on (features, behavior changes, fixes, removals, deprecations, ",
+    "security fixes), stage the group, then call changelog_add once with the matching section ",
+    "and one short line written for users, then git_commit, so the entry lands in the same ",
+    "commit. Skip changelog_add for tests, refactors, formatting, CI, and other internal ",
+    "chores. Do not edit CHANGELOG.md any other way, and do not add an entry the user already ",
+    "wrote in their own CHANGELOG.md changes."
+);
+
+pub fn system(changelog: bool) -> String {
+    let mut prompt = format!("{IDENTITY}\n\n{GIT_FACTS}\n\n{TASK}");
+    if changelog {
+        prompt.push_str("\n\n");
+        prompt.push_str(CHANGELOG);
+    }
+    prompt
 }
