@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 1000" role="img" aria-labelledby="title">
+  <title id="title">K monogram</title>
+  <rect width="1000" height="1000" fill="#000000"/>
+  <g fill="#ffffff">
+    <polygon points="270,226 392,226 392,431 597,226 767,226 392,601 392,774 270,774"/>
+    <polygon points="480,544 566,458 767,774 615,774"/>
+  </g>
+</svg>
