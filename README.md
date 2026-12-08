@@ -4,7 +4,7 @@
 
 Kommit turns the changes from a coding session into Git commits. Add a bot to a repository and choose when it should run. The bot inspects the changes, groups related edits, and writes commit messages using your configured model. Review the activity in the desktop app or from the CLI.
 
-[Quick start](#quick-start) · [Desktop app](#desktop-app) · [Coding agents](#coding-agents) · [Contributing](CONTRIBUTING.md) · [MIT License](LICENSE)
+[Quick start](#quick-start) · [Desktop app](#desktop-app) · [Coding agents](#coding-agents) · [Project documents](#project-documents-and-changelogs) · [Contributing](CONTRIBUTING.md) · [MIT License](LICENSE)
 
 ![Kommit desktop activity showing recent runs and repository bots](docs/images/desktop.png)
 
@@ -56,6 +56,29 @@ Configure triggers for each bot in **Settings → Coding agents** or with `kommi
 | Grok Build Agents Window | Enable `--grok true` and add a Stop command hook for `kommit hook --agent grok-build` in the workspace's `.cursor/hooks.json`. Use the full path to `kommit` if the app needs it. [Agents Window hooks](https://docs.grok.com/build/agents-window/hooks) |
 | Antigravity | Enable `--antigravity true` to install the shared hook at `~/.gemini/config/hooks.json`. Kommit runs after a successful stop once background work finishes. [Antigravity hooks](https://antigravity.google/docs/hooks/) |
 
+## Project documents and changelogs
+
+`kommit docs` writes the files a repository is expected to have. The configured model reads the repository with read-only tools and drafts each file from what it finds, leaving `<!-- TODO -->` comments where the repository doesn't say. Add `--template` to write a starter without the model.
+
+```sh
+kommit docs readme contributing
+kommit docs all --template
+kommit docs changelog --print
+```
+
+| Document | File |
+| --- | --- |
+| `readme` | `README.md` |
+| `contributing` | `CONTRIBUTING.md` |
+| `changelog` | `CHANGELOG.md`, in the [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) format, drafted from Git history |
+| `code-of-conduct` | `CODE_OF_CONDUCT.md` |
+| `security` | `SECURITY.md` |
+| `pr-template` | `.github/pull_request_template.md` |
+
+Existing files are skipped. Pass `--force` to have the model revise one, or `--dir` to target another repository. Kommit writes the files but doesn't commit them, so review them first.
+
+A bot can also keep the changelog current. Turn on **Write changelog entries** in Settings, or run `kommit bot set my-project --changelog true`. Before each user-facing commit, the bot adds one line under `## [Unreleased]` in the right section (Added, Changed, Deprecated, Removed, Fixed, or Security) and commits it with the change. It skips tests, refactors, and other internal chores, and creates `CHANGELOG.md` if the repository has none.
+
 ## CLI reference
 
 Use a bot's name or ID in CLI commands.
@@ -65,6 +88,8 @@ Use a bot's name or ID in CLI commands.
 | `kommit bot list` | List registered bots. |
 | `kommit bot show my-project` | Show a bot's settings, hooks, and log path. |
 | `kommit bot set my-project --paused true` | Pause automation for one bot. See `kommit bot set --help` for other settings. |
+| `kommit bot set my-project --changelog true` | Add a CHANGELOG.md entry to each user-facing commit. |
+| `kommit docs all` | Write README, CONTRIBUTING, CHANGELOG, and the other project documents. |
 | `kommit bot remove my-project` | Remove the bot and its hooks. Its activity log stays on disk. |
 | `kommit watch my-project` | Commit after the working tree has been quiet for the bot's configured interval. The default quiet period is two minutes. |
 
@@ -72,7 +97,7 @@ Use a bot's name or ID in CLI commands.
 
 Kommit runs Git on your machine. The configured model provider receives Git context, requested diffs, and the last prompt and agent reply when the integration supplies them. Bot settings are stored in `~/.kommit/bots.json`, and each bot's activity log is in `~/.kommit/bots/<id>/events.jsonl`. Set `KOMMIT_HOME` to use a different location.
 
-A bot can inspect, stage, unstage, and commit changes. When push is enabled, Kommit pushes the checked-out branch after it commits. It skips runs on a detached HEAD or during a merge or rebase and blocks commits of known secret file patterns such as `.env` and private keys.
+A bot can inspect, stage, unstage, and commit changes, and add CHANGELOG.md entries when that setting is on. When push is enabled, Kommit pushes the checked-out branch after it commits. It skips runs on a detached HEAD or during a merge or rebase and blocks commits of known secret file patterns such as `.env` and private keys.
 
 ## Contributing
 
